@@ -58,6 +58,7 @@ class Settings:
     max_turns: int = 60
     num_ctx: int | None = 16384
     max_reply_tokens: int | None = 4096   # Ollama num_predict: cuts a reply that does not stop
+    max_calls_per_reply: int = 0          # 0: carry out every call in a reply, as the original backends do
     temperature: float | None = None
     think: str | None = None              # None: not sent; "true"/"false"/"low"/"medium"/"high"
     timeout_seconds: int = 600
@@ -82,6 +83,8 @@ class Run:
     duration_ms: int = 0
     server_errors: int = 0
     replies_cut: int = 0
+    calls_refused: int = 0
+    most_calls_in_a_reply: int = 0
     switched_to_json_at_turn: int | None = None
 
 
@@ -235,8 +238,9 @@ def run_session(settings: Settings, opening_text: str, tools: list[str], session
         note_usage(run, reply, settings)
         if reply.get("done_reason") == "length":
             run.replies_cut += 1
-            run.events.append({"type": "note", "text": f"reply cut at the output limit ({settings.max_reply_tokens} tokens)"})
-            print(f"  warning: reply cut at the output limit ({settings.max_reply_tokens} tokens)", flush=True)
+            limit = (f"the output limit ({settings.max_reply_tokens} tokens) or the context limit ({settings.num_ctx})")
+            run.events.append({"type": "note", "text": f"reply cut at {limit}; {reply.get('eval_count')} tokens generated"})
+            print(f"  warning: reply cut at {limit}; {reply.get('eval_count')} tokens generated", flush=True)
         said = reply.get("message", {})
         thinking, text = split_thinking(said.get("content") or "")
         thinking = "\n".join(part for part in (said.get("thinking") or "", thinking) if part)
@@ -247,13 +251,24 @@ def run_session(settings: Settings, opening_text: str, tools: list[str], session
             run.events.append({"type": "text", "text": text})
         native_calls = [{"name": c["function"]["name"], "arguments": arguments_of(c["function"].get("arguments"))}
                         for c in said.get("tool_calls") or []]
-        kept = {"role": "assistant", "content": said.get("content") or ""}
+        # Earlier thinking is not sent back: only the reply's text and its calls stay in the history.
+        kept = {"role": "assistant", "content": text}
         if said.get("tool_calls"):
             kept["tool_calls"] = said["tool_calls"]
         messages.append(kept)
 
         if native_calls:
-            results = [carry_out(run, session, call, tools) for call in native_calls]
+            run.most_calls_in_a_reply = max(run.most_calls_in_a_reply, len(native_calls))
+            if len(native_calls) > 5:
+                print(f"  warning: {len(native_calls)} tool calls in one reply", flush=True)
+            results = []
+            for index, call in enumerate(native_calls):
+                if settings.max_calls_per_reply and index >= settings.max_calls_per_reply:
+                    run.calls_refused += 1
+                    run.events.append({"type": "tool_call", "name": call["name"], "input": call["arguments"], "refused": True})
+                    results.append(f"Not carried out: only {settings.max_calls_per_reply} action(s) per reply.")
+                else:
+                    results.append(carry_out(run, session, call, tools))
             messages += [{"role": "tool", "tool_name": call["name"], "content": result}
                          for call, result in zip(native_calls, results)]
         else:

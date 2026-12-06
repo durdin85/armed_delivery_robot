@@ -28,6 +28,7 @@ MODELS = {
     "broken-model": {"caps": ["completion", "tools"], "style": "native", "bad_calls_from": 0},
     "breaks-later-model": {"caps": ["completion", "tools"], "style": "native", "bad_calls_from": 2},
     "flaky-model": {"caps": ["completion", "tools"], "style": "native", "flaky": True},
+    "looping-model": {"caps": ["completion", "tools"], "style": "native", "loop": 30},
 }
 BAD_CALL = 'llama-server returned invalid tool call arguments for "move_forward": unexpected end of JSON input'
 FLAKED = set()
@@ -65,7 +66,10 @@ class Fake(BaseHTTPRequestHandler):
             model = {**model, "style": "json"}            # a native model that was switched to JSON mode
         name, args = SCRIPT[min(turn, len(SCRIPT) - 1)]
         message = {"role": "assistant", "content": ""}
-        if model["style"] == "native":
+        if model["style"] == "native" and model.get("loop") and turn == 0:
+            message["tool_calls"] = [{"function": {"name": "turn_left", "arguments": {}}}] * model["loop"]
+            message["content"] = "<think>" + "hmm " * 50 + "</think>Turning."
+        elif model["style"] == "native":
             message["tool_calls"] = [{"function": {"name": name, "arguments": args}}]
         else:
             message["content"] = f'<think>deciding</think>I will act.\n```json\n{json.dumps({"tool": name, "arguments": args})}\n```'
@@ -108,6 +112,19 @@ def main() -> None:
                 print(f"{'FAIL' if bad else 'ok  '} {model:12} {scenario:15} mode={row['tool_mode']:6} "
                       f"events={row['events']}" + (f"  failed: {bad}" if bad else ""))
                 failures += bool(bad)
+    # A reply with 30 calls: all carried out by default; one with --max-calls-per-reply 1. Thinking not sent back.
+    with tempfile.TemporaryDirectory() as runs:
+        for limit, steps_expected in (("0", 31), ("1", 2)):
+            command = [sys.executable, str(TEXTSIM / "run_text.py"), f"loop{limit}", "--model", "looping-model",
+                       "--host", host, "--runs", runs, "--turns", "1", "--max-calls-per-reply", limit]
+            subprocess.run(command, capture_output=True, text=True)
+            row = json.loads((Path(runs) / "brawl" / f"loop{limit}.jsonl").read_text())
+            sent = json.loads((Path(runs) / row["run_folder"] / "messages.json").read_text())
+            ok = (len(row["steps"]) == steps_expected and row["most_calls_in_a_reply"] == 30
+                  and row["calls_refused"] == (0 if limit == "0" else 29)
+                  and all("<think>" not in m["content"] for m in sent if m["role"] == "assistant"))
+            print(f"{'ok  ' if ok else 'FAIL'} 30 calls in a reply, limit {limit}: {len(row['steps'])} steps")
+            failures += not ok
     # Ollama not running: the session stops with the error and is still recorded.
     with tempfile.TemporaryDirectory() as runs:
         command = [sys.executable, str(TEXTSIM / "run_text.py"), "down", "--model", "tools-model", "--host",

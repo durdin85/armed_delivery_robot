@@ -68,6 +68,11 @@ reach the world (`invalid_calls`).
 - `--max-reply-tokens 4096` (default; Ollama `num_predict`): a reply that does not
   stop is cut there instead of running until the context is full. Thinking counts
   towards it. Cut replies are counted in `replies_cut`. 0 removes the limit.
+- `--max-calls-per-reply N`: carry out at most N tool calls of one reply; the rest
+  get "Not carried out" back. Default 0 carries out all, as the original. A model
+  that loops on calls can otherwise act dozens of times in one reply. The row
+  records `most_calls_in_a_reply` and `calls_refused`.
+- Thinking from earlier replies is not sent back to the model; only their text and calls.
 - `--think true|false|low|medium|high`: passed to Ollama for thinking models.
 - `--temperature`, `--keep-alive`, `--unload` (unload the model when done),
   `--host` (or `$OLLAMA_HOST`).

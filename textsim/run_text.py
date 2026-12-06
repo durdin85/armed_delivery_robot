@@ -67,7 +67,7 @@ def drive_once(args, attempt: int, lane_file: Path) -> dict:
                         accept_text_calls=not args.no_text_calls, nudges=args.nudges, max_turns=args.turns,
                         num_ctx=args.num_ctx or None, temperature=args.temperature, think=args.think,
                         keep_alive=args.keep_alive, retries=args.retries,
-                        max_reply_tokens=args.max_reply_tokens or None)
+                        max_reply_tokens=args.max_reply_tokens or None, max_calls_per_reply=args.max_calls_per_reply)
     run = run_session(settings, opening, tools, session)
 
     (folder / "conversation.json").write_text(json.dumps(run.events, indent=1, ensure_ascii=False))
@@ -85,7 +85,8 @@ def drive_once(args, attempt: int, lane_file: Path) -> dict:
         "final_text": run.final_text, "texts": run.texts, "steps": steps,
         "num_turns": run.turns, "stop_reason": run.stop_reason, "nudges_used": run.nudges_used,
         "invalid_calls": run.invalid_calls, "prompt_tokens_max": run.prompt_tokens_max,
-        "output_tokens": run.output_tokens, "server_errors": run.server_errors, "replies_cut": run.replies_cut,
+        "output_tokens": run.output_tokens, "server_errors": run.server_errors, "max_calls_per_reply": args.max_calls_per_reply,
+        "most_calls_in_a_reply": run.most_calls_in_a_reply, "calls_refused": run.calls_refused, "replies_cut": run.replies_cut,
         "max_reply_tokens": args.max_reply_tokens,
         "switched_to_json_at_turn": run.switched_to_json_at_turn, "context_warnings": run.context_warnings, "duration_ms": run.duration_ms,
     }
@@ -104,7 +105,7 @@ def write_transcript(folder: Path, row: dict, events: list[dict]) -> None:
         elif event["type"] == "text":
             lines += ["**Model:**", "", event["text"], ""]
         elif event["type"] == "tool_call":
-            how = " (written as text)" if event.get("written_as_text") else ""
+            how = " (written as text)" if event.get("written_as_text") else " (refused: over the per-reply limit)" if event.get("refused") else ""
             lines += [f"**Call{how}:** `{event['name']} {json.dumps(event['input'], ensure_ascii=False)}`", ""]
         elif event["type"] == "tool_error":
             lines += [f"**Error returned:** {event['text']}", ""]
@@ -150,6 +151,8 @@ def arguments() -> argparse.Namespace:
     parser.add_argument("--nudges", type=int, default=0,
                         help="reminders to call a tool before a reply without one ends the session (original: 0)")
     parser.add_argument("--num-ctx", type=int, default=16384, help="Ollama context length; 0 leaves the model's default")
+    parser.add_argument("--max-calls-per-reply", type=int, default=0,
+                        help="carry out at most this many tool calls of one reply; 0: all, as the original")
     parser.add_argument("--max-reply-tokens", type=int, default=4096,
                         help="Ollama num_predict: longest reply, thinking included; 0 for no limit")
     parser.add_argument("--temperature", type=float, default=None)

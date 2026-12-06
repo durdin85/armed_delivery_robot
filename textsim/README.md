@@ -73,12 +73,19 @@ reach the world (`invalid_calls`).
   reading; Ollama cancels the rest of the generation. Only those N calls are kept
   in the history. Default 0 reads every reply to its end and carries out all its
   calls, as the original. A model that repeats its call (seen with a Q4_K_S
-  GLM-4.6V build: 1,551 `turn_left` in one reply) is usable with 1.
+  GLM-4.6V build: 1,551 `turn_left` in one reply) is usable with 1, but only in
+  JSON mode where Ollama's server sends tool calls at the end of the reply rather
+  than as they are generated (seen with the llama-server backend).
   The row records `most_calls_in_a_reply`. A reply stopped this way reports no
   token counts, so the context warning cannot fire for it.
 - Thinking from earlier replies is not sent back to the model; only their text and calls.
 - `--timeout`: not an option; a streamed reply fails only if Ollama sends nothing
   for 600 s.
+- `--option KEY=VALUE`, repeatable: any Ollama option, e.g. `--option top_k=40
+  --option repeat_penalty=1.1`. Values are read as JSON where possible. It
+  overrides the model's Modelfile (Ollama's server log shows the sampler values in
+  use) and the options above. Recorded in the row as `ollama_options`. A model run
+  with changed sampling is no longer the model as shipped.
 - `--think true|false|low|medium|high`: passed to Ollama for thinking models.
 - `--temperature`, `--keep-alive`, `--unload` (unload the model when done),
   `--host` (or `$OLLAMA_HOST`).
@@ -111,9 +118,10 @@ named even where the picture might make them hard to see (only within 6 m).
 
 ## See what a model generates
 
-    python textsim/probe.py --model <model> [--json] [--think false] [--max-reply-tokens 2048]
+    python textsim/probe.py --model <model> [--json] [--think false] [--max-reply-tokens 2048] [--option top_k=40]
 
-Streams one reply to the brawl's opening message live: thinking, text and tool
+Streams one reply to the brawl's opening message live, with the time each part
+arrives (so it shows whether tool calls come during generation or only at its end): thinking, text and tool
 calls as they arrive, then why it stopped (`stop` or `length`). Nothing runs in the world.
 
 ## Test without a model

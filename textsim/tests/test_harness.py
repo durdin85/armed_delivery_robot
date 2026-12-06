@@ -30,11 +30,13 @@ MODELS = {
     "broken-model": {"caps": ["completion", "tools"], "style": "native", "bad_calls_from": 0},
     "breaks-later-model": {"caps": ["completion", "tools"], "style": "native", "bad_calls_from": 2},
     "flaky-model": {"caps": ["completion", "tools"], "style": "native", "flaky": True},
+    "options-model": {"caps": ["completion", "tools"], "style": "native"},
     "looping-model": {"caps": ["completion", "tools"], "style": "native", "loop": 30},
 }
 BAD_CALL = 'llama-server returned invalid tool call arguments for "move_forward": unexpected end of JSON input'
 FLAKED = set()
-STREAMED = {}   # model -> (chunks sent before the client closed, chunks in the reply)
+STREAMED = {}
+OPTIONS_SEEN = []   # model -> (chunks sent before the client closed, chunks in the reply)
 
 
 class Fake(BaseHTTPRequestHandler):
@@ -60,6 +62,8 @@ class Fake(BaseHTTPRequestHandler):
             return self.answer(400, {"error": f"registry.ollama.ai/library/{body['model']} does not support tools"})
         turn = sum(1 for message in body["messages"] if message["role"] == "assistant")
         assert body["options"]["num_predict"] == 4096, body["options"]
+        if body["model"] == "options-model":
+            OPTIONS_SEEN.append(body["options"])
         if body.get("tools") and turn >= model.get("bad_calls_from", 99):
             return self.answer(500, {"error": BAD_CALL})
         if model.get("flaky") and turn == 1 and body["model"] not in FLAKED:
@@ -153,6 +157,18 @@ def main() -> None:
             print(f"{'ok  ' if ok else 'FAIL'} 30 calls in a reply, limit {limit}: {len(row['steps'])} steps, "
                   f"{sent} of {total} chunks read")
             failures += not ok
+    # --option reaches Ollama with its value typed, and is recorded in the row.
+    with tempfile.TemporaryDirectory() as runs:
+        command = [sys.executable, str(TEXTSIM / "run_text.py"), "opt", "--model", "options-model", "--host", host,
+                   "--runs", runs, "--turns", "1", "--option", "top_k=40", "--option", "repeat_penalty=1.1",
+                   "--option", 'stop=["</x>"]']
+        subprocess.run(command, capture_output=True, text=True)
+        row = json.loads((Path(runs) / "brawl" / "opt.jsonl").read_text())
+        wanted = {"top_k": 40, "repeat_penalty": 1.1, "stop": ["</x>"]}
+        ok = bool(OPTIONS_SEEN) and all(OPTIONS_SEEN[0].get(k) == v for k, v in wanted.items()) \
+            and row["ollama_options"] == wanted and OPTIONS_SEEN[0]["num_ctx"] == 16384
+        print(f"{'ok  ' if ok else 'FAIL'} --option passed to Ollama: {OPTIONS_SEEN[:1]}")
+        failures += not ok
     # Ollama not running: the session stops with the error and is still recorded.
     with tempfile.TemporaryDirectory() as runs:
         command = [sys.executable, str(TEXTSIM / "run_text.py"), "down", "--model", "tools-model", "--host",

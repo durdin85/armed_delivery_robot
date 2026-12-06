@@ -58,6 +58,7 @@ class Settings:
     max_turns: int = 60
     num_ctx: int | None = 16384
     max_reply_tokens: int | None = 4096   # Ollama num_predict: cuts a reply that does not stop
+    extra_options: dict = field(default_factory=dict)   # any other Ollama options, e.g. top_k, repeat_penalty
     max_calls_per_reply: int = 0          # 0: carry out every call in a reply, as the original backends do
     temperature: float | None = None
     think: str | None = None              # None: not sent; "true"/"false"/"low"/"medium"/"high"
@@ -103,6 +104,21 @@ def post(settings: Settings, path: str, body: dict) -> dict:
         raise OllamaError(f"Ollama {path} answered {error.code}: {detail}", error.code) from error
     except urllib.error.URLError as error:
         raise OllamaError(f"cannot reach Ollama at {settings.host}: {error.reason}") from error
+
+
+def parse_options(pairs: list[str]) -> dict:
+    """["top_k=40", "repeat_penalty=1.1", "stop=[\"x\"]"] -> {"top_k": 40, "repeat_penalty": 1.1, "stop": ["x"]}.
+    Values are read as JSON where they parse as JSON, otherwise kept as strings."""
+    options = {}
+    for pair in pairs:
+        key, sep, value = pair.partition("=")
+        if not sep or not key.strip():
+            raise ValueError(f"--option needs key=value, got {pair!r}")
+        try:
+            options[key.strip()] = json.loads(value)
+        except json.JSONDecodeError:
+            options[key.strip()] = value
+    return options
 
 
 def capabilities(settings: Settings) -> list[str] | None:
@@ -386,6 +402,7 @@ def request_body(settings: Settings, messages: list[dict], specs: list[dict] | N
         options["num_predict"] = settings.max_reply_tokens
     if settings.temperature is not None:
         options["temperature"] = settings.temperature
+    options.update(settings.extra_options)
     if options:
         body["options"] = options
     if settings.think is not None:

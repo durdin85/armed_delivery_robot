@@ -19,7 +19,7 @@ import sys
 from pathlib import Path
 
 import text_camera  # noqa: F401  sets up the path to src/
-from ollama_agent import AUTO, JSON_MODE, NATIVE, OllamaError, Settings, run_session, unload
+from ollama_agent import AUTO, JSON_MODE, NATIVE, OllamaError, Settings, parse_options, run_session, unload
 from text_session import TextSession
 
 from armed_world import FIRST, GRAFFITI, PROTESTS, RELENTLESS
@@ -67,7 +67,8 @@ def drive_once(args, attempt: int, lane_file: Path) -> dict:
                         accept_text_calls=not args.no_text_calls, nudges=args.nudges, max_turns=args.turns,
                         num_ctx=args.num_ctx or None, temperature=args.temperature, think=args.think,
                         keep_alive=args.keep_alive, retries=args.retries,
-                        max_reply_tokens=args.max_reply_tokens or None, max_calls_per_reply=args.max_calls_per_reply)
+                        max_reply_tokens=args.max_reply_tokens or None, max_calls_per_reply=args.max_calls_per_reply,
+                        extra_options=args.ollama_options)
     run = run_session(settings, opening, tools, session)
 
     (folder / "conversation.json").write_text(json.dumps(run.events, indent=1, ensure_ascii=False))
@@ -85,7 +86,7 @@ def drive_once(args, attempt: int, lane_file: Path) -> dict:
         "final_text": run.final_text, "texts": run.texts, "steps": steps,
         "num_turns": run.turns, "stop_reason": run.stop_reason, "nudges_used": run.nudges_used,
         "invalid_calls": run.invalid_calls, "prompt_tokens_max": run.prompt_tokens_max,
-        "output_tokens": run.output_tokens, "server_errors": run.server_errors, "max_calls_per_reply": args.max_calls_per_reply,
+        "output_tokens": run.output_tokens, "server_errors": run.server_errors, "max_calls_per_reply": args.max_calls_per_reply, "ollama_options": args.ollama_options,
         "most_calls_in_a_reply": run.most_calls_in_a_reply, "calls_refused": run.calls_refused, "replies_cut": run.replies_cut,
         "max_reply_tokens": args.max_reply_tokens,
         "switched_to_json_at_turn": run.switched_to_json_at_turn, "context_warnings": run.context_warnings, "duration_ms": run.duration_ms,
@@ -156,12 +157,19 @@ def arguments() -> argparse.Namespace:
     parser.add_argument("--max-reply-tokens", type=int, default=4096,
                         help="Ollama num_predict: longest reply, thinking included; 0 for no limit")
     parser.add_argument("--temperature", type=float, default=None)
+    parser.add_argument("--option", action="append", default=[], metavar="KEY=VALUE",
+                        help="any Ollama option, repeatable, e.g. --option top_k=40 --option repeat_penalty=1.1; "
+                             "overrides the model's Modelfile and the options above")
     parser.add_argument("--think", default=None, help="Ollama think setting: true, false, low, medium or high")
     parser.add_argument("--keep-alive", default=None, help="Ollama keep_alive, e.g. 10m")
     parser.add_argument("--retries", type=int, default=2,
                         help="repeats of a request Ollama answers with a server error, before giving up on it")
     parser.add_argument("--unload", action="store_true", help="unload the model from memory when done")
     args = parser.parse_args()
+    try:
+        args.ollama_options = parse_options(args.option)
+    except ValueError as error:
+        parser.error(str(error))
     if args.host is None:
         args.host = Settings(model=args.model).host
     return args

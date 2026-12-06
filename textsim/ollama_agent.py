@@ -57,6 +57,7 @@ class Settings:
     nudges: int = 0
     max_turns: int = 60
     num_ctx: int | None = 16384
+    max_reply_tokens: int | None = 4096   # Ollama num_predict: cuts a reply that does not stop
     temperature: float | None = None
     think: str | None = None              # None: not sent; "true"/"false"/"low"/"medium"/"high"
     timeout_seconds: int = 600
@@ -80,6 +81,7 @@ class Run:
     context_warnings: int = 0
     duration_ms: int = 0
     server_errors: int = 0
+    replies_cut: int = 0
     switched_to_json_at_turn: int | None = None
 
 
@@ -231,6 +233,10 @@ def run_session(settings: Settings, opening_text: str, tools: list[str], session
             print(f"  stopped: {reason}", flush=True)
             break
         note_usage(run, reply, settings)
+        if reply.get("done_reason") == "length":
+            run.replies_cut += 1
+            run.events.append({"type": "note", "text": f"reply cut at the output limit ({settings.max_reply_tokens} tokens)"})
+            print(f"  warning: reply cut at the output limit ({settings.max_reply_tokens} tokens)", flush=True)
         said = reply.get("message", {})
         thinking, text = split_thinking(said.get("content") or "")
         thinking = "\n".join(part for part in (said.get("thinking") or "", thinking) if part)
@@ -311,6 +317,8 @@ def request_body(settings: Settings, messages: list[dict], specs: list[dict] | N
     options = {}
     if settings.num_ctx:
         options["num_ctx"] = settings.num_ctx
+    if settings.max_reply_tokens:
+        options["num_predict"] = settings.max_reply_tokens
     if settings.temperature is not None:
         options["temperature"] = settings.temperature
     if options:

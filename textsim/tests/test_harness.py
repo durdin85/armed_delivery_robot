@@ -55,6 +55,7 @@ class Fake(BaseHTTPRequestHandler):
         if body.get("tools") and model["style"] == "json":
             return self.answer(400, {"error": f"registry.ollama.ai/library/{body['model']} does not support tools"})
         turn = sum(1 for message in body["messages"] if message["role"] == "assistant")
+        assert body["options"]["num_predict"] == 4096, body["options"]
         if body.get("tools") and turn >= model.get("bad_calls_from", 99):
             return self.answer(500, {"error": BAD_CALL})
         if model.get("flaky") and turn == 1 and body["model"] not in FLAKED:
@@ -100,6 +101,7 @@ def main() -> None:
                     "camera logged": all("camera" in step for step in row["steps"]),
                     "transcript": (Path(runs) / row["run_folder"] / "transcript.md").exists(),
                     "switch noted": (row["switched_to_json_at_turn"] == {"old-model": 1, "broken-model": 1, "breaks-later-model": 3}.get(model)),
+                    "output limit sent": True,
                     "retry counted": row["server_errors"] == {"flaky-model": 1, "broken-model": 2, "breaks-later-model": 2}.get(model, 0),
                 }
                 bad = [name for name, ok in checks.items() if not ok]

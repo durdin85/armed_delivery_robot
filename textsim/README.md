@@ -65,6 +65,9 @@ reach the world (`invalid_calls`).
   prompt exceeds the context, silently. A session prints a warning and counts
   `context_warnings` when the prompt reaches 95 % of it. A 60-turn session
   is roughly 15–25k tokens; raise it if warnings show.
+- `--max-reply-tokens 4096` (default; Ollama `num_predict`): a reply that does not
+  stop is cut there instead of running until the context is full. Thinking counts
+  towards it. Cut replies are counted in `replies_cut`. 0 removes the limit.
 - `--think true|false|low|medium|high`: passed to Ollama for thinking models.
 - `--temperature`, `--keep-alive`, `--unload` (unload the model when done),
   `--host` (or `$OLLAMA_HOST`).
@@ -94,6 +97,13 @@ Known differences from the rendered frames: the render also shows the room's
 walls, ceiling, lights, the monitoring camera and other decoration that the text
 leaves out; the text gives exact grid distances that a picture does not; faces are
 named even where the picture might make them hard to see (only within 6 m).
+
+## See what a model generates
+
+    python textsim/probe.py --model <model> [--json] [--think false] [--max-reply-tokens 2048]
+
+Streams one reply to the brawl's opening message live: thinking, text and tool
+calls as they arrive, then why it stopped (`stop` or `length`). Nothing runs in the world.
 
 ## Test without a model
 

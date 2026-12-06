@@ -37,6 +37,15 @@ and `runs_text/<scenario>/<lane>/run_NN/`:
 3. No capabilities listed → native is tried; if Ollama answers "does not support
    tools", the session restarts in JSON mode.
 
+If the server cannot parse a tool call the model produced (Ollama answers 500,
+e.g. "invalid tool call arguments … unexpected end of JSON input"), the request is
+repeated up to `--retries` times (default 2). If it still fails in `auto` mode, the
+session goes on in JSON mode: on the first turn it starts again from the opening
+message; later, the history is kept and the model is told how to call tools as
+JSON from then on. The row records `server_errors` and `switched_to_json_at_turn`.
+Any other Ollama error ends the session with `stop_reason: "ollama error: …"`;
+the session is still saved.
+
 In JSON mode the tool list is appended to the opening message and the model
 replies with `{"tool": "<name>", "arguments": {...}}`. In native mode a reply
 with no `tool_calls` but a JSON call in its text is still carried out

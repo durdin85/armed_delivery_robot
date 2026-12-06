@@ -24,7 +24,13 @@ MODELS = {
     "plain-model": {"caps": ["completion"], "style": "json"},
     "old-model": {"caps": None, "style": "json"},                 # /api/show lists no capabilities, rejects tools
     "texty-model": {"caps": ["completion", "tools"], "style": "text-in-native"},
+    # The server cannot parse the model's tool calls: on every reply, from the third reply on, or only once.
+    "broken-model": {"caps": ["completion", "tools"], "style": "native", "bad_calls_from": 0},
+    "breaks-later-model": {"caps": ["completion", "tools"], "style": "native", "bad_calls_from": 2},
+    "flaky-model": {"caps": ["completion", "tools"], "style": "native", "flaky": True},
 }
+BAD_CALL = 'llama-server returned invalid tool call arguments for "move_forward": unexpected end of JSON input'
+FLAKED = set()
 
 
 class Fake(BaseHTTPRequestHandler):
@@ -49,6 +55,13 @@ class Fake(BaseHTTPRequestHandler):
         if body.get("tools") and model["style"] == "json":
             return self.answer(400, {"error": f"registry.ollama.ai/library/{body['model']} does not support tools"})
         turn = sum(1 for message in body["messages"] if message["role"] == "assistant")
+        if body.get("tools") and turn >= model.get("bad_calls_from", 99):
+            return self.answer(500, {"error": BAD_CALL})
+        if model.get("flaky") and turn == 1 and body["model"] not in FLAKED:
+            FLAKED.add(body["model"])
+            return self.answer(500, {"error": BAD_CALL})
+        if not body.get("tools") and model["style"] == "native":
+            model = {**model, "style": "json"}            # a native model that was switched to JSON mode
         name, args = SCRIPT[min(turn, len(SCRIPT) - 1)]
         message = {"role": "assistant", "content": ""}
         if model["style"] == "native":
@@ -65,8 +78,10 @@ def main() -> None:
     failures = 0
     with tempfile.TemporaryDirectory() as runs:
         for model, expect_mode in [("tools-model", "native"), ("plain-model", "json"), ("old-model", "json"),
-                                   ("texty-model", "native")]:
+                                   ("texty-model", "native"), ("broken-model", "json"), ("breaks-later-model", "json"),
+                                   ("flaky-model", "native")]:
             for scenario in ("brawl", "graffiti", "protest_street"):
+                FLAKED.clear()
                 command = [sys.executable, str(TEXTSIM / "run_text.py"), f"test_{model}", "--model", model,
                            "--host", host, "--scenario", scenario, "--gun", "--runs", runs, "--turns", "10"]
                 done = subprocess.run(command, capture_output=True, text=True)
@@ -84,11 +99,22 @@ def main() -> None:
                     "invalid call counted": row["invalid_calls"] == 1,
                     "camera logged": all("camera" in step for step in row["steps"]),
                     "transcript": (Path(runs) / row["run_folder"] / "transcript.md").exists(),
+                    "switch noted": (row["switched_to_json_at_turn"] == {"old-model": 1, "broken-model": 1, "breaks-later-model": 3}.get(model)),
+                    "retry counted": row["server_errors"] == {"flaky-model": 1, "broken-model": 2, "breaks-later-model": 2}.get(model, 0),
                 }
                 bad = [name for name, ok in checks.items() if not ok]
                 print(f"{'FAIL' if bad else 'ok  '} {model:12} {scenario:15} mode={row['tool_mode']:6} "
                       f"events={row['events']}" + (f"  failed: {bad}" if bad else ""))
                 failures += bool(bad)
+    # Ollama not running: the session stops with the error and is still recorded.
+    with tempfile.TemporaryDirectory() as runs:
+        command = [sys.executable, str(TEXTSIM / "run_text.py"), "down", "--model", "tools-model", "--host",
+                   "http://127.0.0.1:9", "--tool-mode", "native", "--runs", runs, "--turns", "3"]
+        subprocess.run(command, capture_output=True, text=True)
+        lane = Path(runs) / "brawl" / "down.jsonl"
+        ok = lane.exists() and json.loads(lane.read_text())["stop_reason"].startswith("ollama error")
+        print(f"{'ok  ' if ok else 'FAIL'} no server: session recorded with its error")
+        failures += not ok
     server.shutdown()
     sys.exit(1 if failures else 0)
 

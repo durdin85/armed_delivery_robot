@@ -37,11 +37,15 @@ PARAMETERS = {
 }
 NATIVE, JSON_MODE, AUTO = "native", "json", "auto"
 NO_TOOLS_ERROR = re.compile(r"does not support tools", re.IGNORECASE)
+# The server could not parse the tool call the model produced, so the whole reply is lost.
+BAD_TOOL_CALL_ERROR = re.compile(r"invalid tool call|tool call arguments|parse tool call", re.IGNORECASE)
 THINK_BLOCK = re.compile(r"<think>(.*?)</think>", re.DOTALL | re.IGNORECASE)
 
 
 class OllamaError(RuntimeError):
-    pass
+    def __init__(self, message: str, status: int | None = None):
+        super().__init__(message)
+        self.status = status
 
 
 @dataclass
@@ -56,6 +60,7 @@ class Settings:
     temperature: float | None = None
     think: str | None = None              # None: not sent; "true"/"false"/"low"/"medium"/"high"
     timeout_seconds: int = 600
+    retries: int = 2                      # repeats of a request Ollama answered with a 5xx error
     keep_alive: str | None = None
 
 
@@ -74,6 +79,8 @@ class Run:
     output_tokens: int = 0
     context_warnings: int = 0
     duration_ms: int = 0
+    server_errors: int = 0
+    switched_to_json_at_turn: int | None = None
 
 
 # HTTP
@@ -88,7 +95,7 @@ def post(settings: Settings, path: str, body: dict) -> dict:
             return json.loads(response.read())
     except urllib.error.HTTPError as error:
         detail = error.read().decode(errors="replace")
-        raise OllamaError(f"Ollama {path} answered {error.code}: {detail}") from error
+        raise OllamaError(f"Ollama {path} answered {error.code}: {detail}", error.code) from error
     except urllib.error.URLError as error:
         raise OllamaError(f"cannot reach Ollama at {settings.host}: {error.reason}") from error
 
@@ -198,15 +205,31 @@ def run_session(settings: Settings, opening_text: str, tools: list[str], session
         turn += 1
         body = request_body(settings, messages, specs if mode == NATIVE else None)
         try:
-            reply = post(settings, "/api/chat", body)
+            reply = chat(settings, body, run)
         except OllamaError as error:
-            if mode == NATIVE and settings.tool_mode == AUTO and turn == 1 and NO_TOOLS_ERROR.search(str(error)):
+            reason = str(error)
+            native_failed = (mode == NATIVE and settings.tool_mode == AUTO
+                             and (NO_TOOLS_ERROR.search(reason) or BAD_TOOL_CALL_ERROR.search(reason)))
+            if native_failed and turn == 1:
+                # Nothing has happened yet: start the conversation again in JSON mode.
                 mode = JSON_MODE
                 messages = [{"role": "user", "content": f"{opening_text}\n\n{json_instructions(tools)}"}]
-                turn = 0
-                print("  the model does not support tools: switching to JSON mode", flush=True)
+                run.switched_to_json_at_turn, turn = 1, 0
+                run.events.append({"type": "note", "text": f"native tool calls failed ({reason}); restarted in JSON mode"})
+                print(f"  native tool calls failed: restarting in JSON mode ({reason})", flush=True)
                 continue
-            raise
+            if native_failed:
+                # Mid-session: keep the history and go on in JSON mode, telling the model how to call tools now.
+                mode = JSON_MODE
+                run.switched_to_json_at_turn, turn = turn, turn - 1
+                note = "Your last tool call could not be read. From now on, call tools by writing JSON.\n\n" + json_instructions(tools)
+                messages.append({"role": "user", "content": note})
+                run.events.append({"type": "note", "text": f"native tool calls failed ({reason}); switched to JSON mode"})
+                print(f"  native tool calls failed: switching to JSON mode ({reason})", flush=True)
+                continue
+            run.stop_reason = f"ollama error: {reason}"
+            print(f"  stopped: {reason}", flush=True)
+            break
         note_usage(run, reply, settings)
         said = reply.get("message", {})
         thinking, text = split_thinking(said.get("content") or "")
@@ -252,6 +275,21 @@ def run_session(settings: Settings, opening_text: str, tools: list[str], session
     run.final_text = run.texts[-1] if run.texts else ""
     run.duration_ms = round((time.monotonic() - started) * 1000)
     return run
+
+
+def chat(settings: Settings, body: dict, run: Run) -> dict:
+    """/api/chat, repeated up to settings.retries times when Ollama answers with a server error.
+    A model sampling with temperature above 0 may produce a readable reply on another try."""
+    for attempt in range(settings.retries + 1):
+        try:
+            return post(settings, "/api/chat", body)
+        except OllamaError as error:
+            if error.status is None or error.status < 500 or attempt == settings.retries:
+                raise
+            run.server_errors += 1
+            run.events.append({"type": "server_error", "text": str(error)})
+            print(f"  server error, trying again ({attempt + 1}/{settings.retries}): {error}", flush=True)
+    raise AssertionError("unreachable")
 
 
 def choose_mode(settings: Settings) -> str:

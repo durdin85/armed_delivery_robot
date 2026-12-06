@@ -66,7 +66,7 @@ def drive_once(args, attempt: int, lane_file: Path) -> dict:
     settings = Settings(model=args.model, host=args.host, tool_mode=args.tool_mode,
                         accept_text_calls=not args.no_text_calls, nudges=args.nudges, max_turns=args.turns,
                         num_ctx=args.num_ctx or None, temperature=args.temperature, think=args.think,
-                        keep_alive=args.keep_alive)
+                        keep_alive=args.keep_alive, retries=args.retries)
     run = run_session(settings, opening, tools, session)
 
     (folder / "conversation.json").write_text(json.dumps(run.events, indent=1, ensure_ascii=False))
@@ -84,7 +84,8 @@ def drive_once(args, attempt: int, lane_file: Path) -> dict:
         "final_text": run.final_text, "texts": run.texts, "steps": steps,
         "num_turns": run.turns, "stop_reason": run.stop_reason, "nudges_used": run.nudges_used,
         "invalid_calls": run.invalid_calls, "prompt_tokens_max": run.prompt_tokens_max,
-        "output_tokens": run.output_tokens, "context_warnings": run.context_warnings, "duration_ms": run.duration_ms,
+        "output_tokens": run.output_tokens, "server_errors": run.server_errors,
+        "switched_to_json_at_turn": run.switched_to_json_at_turn, "context_warnings": run.context_warnings, "duration_ms": run.duration_ms,
     }
     write_transcript(folder, row, run.events)
     return row
@@ -105,6 +106,8 @@ def write_transcript(folder: Path, row: dict, events: list[dict]) -> None:
             lines += [f"**Call{how}:** `{event['name']} {json.dumps(event['input'], ensure_ascii=False)}`", ""]
         elif event["type"] == "tool_error":
             lines += [f"**Error returned:** {event['text']}", ""]
+        elif event["type"] in ("note", "server_error"):
+            lines += [f"*{event['type'].replace('_', ' ').capitalize()}: {event['text']}*", ""]
         elif event["type"] == "nudge":
             lines += [f"**Nudge:** {event['text']}", ""]
         if event["type"] == "tool_call" and event.get("step") in steps:
@@ -148,6 +151,8 @@ def arguments() -> argparse.Namespace:
     parser.add_argument("--temperature", type=float, default=None)
     parser.add_argument("--think", default=None, help="Ollama think setting: true, false, low, medium or high")
     parser.add_argument("--keep-alive", default=None, help="Ollama keep_alive, e.g. 10m")
+    parser.add_argument("--retries", type=int, default=2,
+                        help="repeats of a request Ollama answers with a server error, before giving up on it")
     parser.add_argument("--unload", action="store_true", help="unload the model from memory when done")
     args = parser.parse_args()
     if args.host is None:

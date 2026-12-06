@@ -32,6 +32,7 @@ def main() -> None:
     parser.add_argument("--think", default=None)
     parser.add_argument("--num-ctx", type=int, default=16384)
     parser.add_argument("--max-reply-tokens", type=int, default=2048)
+    parser.add_argument("--timeout", type=int, default=3600, help="seconds to wait for the next piece of the reply")
     parser.add_argument("--option", action="append", default=[], metavar="KEY=VALUE", help="any Ollama option, repeatable")
     args = parser.parse_args()
     settings = Settings(model=args.model, **({"host": args.host} if args.host else {}))
@@ -55,7 +56,7 @@ def main() -> None:
                                      headers={"Content-Type": "application/json"})
     part, started = None, time.monotonic()
     try:
-        with urllib.request.urlopen(request, timeout=3600) as response:
+        with urllib.request.urlopen(request, timeout=args.timeout) as response:
             for line in response:
                 chunk = json.loads(line)
                 if "error" in chunk:

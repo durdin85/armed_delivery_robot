@@ -85,8 +85,10 @@ reach the world (`invalid_calls`).
   The row records `most_calls_in_a_reply`. A reply stopped this way reports no
   token counts, so the context warning cannot fire for it.
 - Thinking from earlier replies is not sent back to the model; only their text and calls.
-- `--timeout`: not an option; a streamed reply fails only if Ollama sends nothing
-  for 600 s.
+- `--timeout 600` (default): seconds to wait for the next piece of a streamed
+  reply. Once tokens flow this is never reached; the long wait is before the first
+  token, while Ollama reads the prompt (after the first turn only the new part,
+  as Ollama caches the rest). Raise it on CPU-only machines, e.g. `--timeout 3600`.
 - `--option KEY=VALUE`, repeatable: any Ollama option, e.g. `--option top_k=40
   --option repeat_penalty=1.1`. Values are read as JSON where possible. It
   overrides the model's Modelfile (Ollama's server log shows the sampler values in

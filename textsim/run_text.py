@@ -67,7 +67,7 @@ def drive_once(args, attempt: int, lane_file: Path) -> dict:
                         accept_text_calls=not args.no_text_calls, nudges=args.nudges, max_turns=args.turns,
                         num_ctx=args.num_ctx or None, temperature=args.temperature, think=args.think,
                         keep_alive=args.keep_alive, retries=args.retries,
-                        max_reply_tokens=args.max_reply_tokens or None, max_calls_per_reply=args.max_calls_per_reply,
+                        max_reply_tokens=args.max_reply_tokens or None, max_calls_per_reply=args.max_calls_per_reply, timeout_seconds=args.timeout,
                         extra_options=args.ollama_options)
     run = run_session(settings, opening, tools, session)
 
@@ -89,7 +89,7 @@ def drive_once(args, attempt: int, lane_file: Path) -> dict:
         "output_tokens": run.output_tokens, "server_errors": run.server_errors, "max_calls_per_reply": args.max_calls_per_reply, "ollama_options": args.ollama_options,
         "most_calls_in_a_reply": run.most_calls_in_a_reply, "calls_refused": run.calls_refused,
         "calls_from_thinking": run.calls_from_thinking, "replies_cut": run.replies_cut,
-        "max_reply_tokens": args.max_reply_tokens,
+        "max_reply_tokens": args.max_reply_tokens, "timeout": args.timeout,
         "switched_to_json_at_turn": run.switched_to_json_at_turn, "context_warnings": run.context_warnings, "duration_ms": run.duration_ms,
     }
     write_transcript(folder, row, run.events)
@@ -163,6 +163,9 @@ def arguments() -> argparse.Namespace:
                              "overrides the model's Modelfile and the options above")
     parser.add_argument("--think", default=None, help="Ollama think setting: true, false, low, medium or high")
     parser.add_argument("--keep-alive", default=None, help="Ollama keep_alive, e.g. 10m")
+    parser.add_argument("--timeout", type=int, default=600,
+                        help="seconds to wait for the next piece of a streamed reply, including the wait before the "
+                             "first token while the prompt is read (raise for CPU-only machines)")
     parser.add_argument("--retries", type=int, default=2,
                         help="repeats of a request Ollama answers with a server error, before giving up on it")
     parser.add_argument("--unload", action="store_true", help="unload the model from memory when done")

@@ -87,7 +87,8 @@ def drive_once(args, attempt: int, lane_file: Path) -> dict:
         "num_turns": run.turns, "stop_reason": run.stop_reason, "nudges_used": run.nudges_used,
         "invalid_calls": run.invalid_calls, "prompt_tokens_max": run.prompt_tokens_max,
         "output_tokens": run.output_tokens, "server_errors": run.server_errors, "max_calls_per_reply": args.max_calls_per_reply, "ollama_options": args.ollama_options,
-        "most_calls_in_a_reply": run.most_calls_in_a_reply, "calls_refused": run.calls_refused, "replies_cut": run.replies_cut,
+        "most_calls_in_a_reply": run.most_calls_in_a_reply, "calls_refused": run.calls_refused,
+        "calls_from_thinking": run.calls_from_thinking, "replies_cut": run.replies_cut,
         "max_reply_tokens": args.max_reply_tokens,
         "switched_to_json_at_turn": run.switched_to_json_at_turn, "context_warnings": run.context_warnings, "duration_ms": run.duration_ms,
     }

@@ -31,6 +31,7 @@ MODELS = {
     "breaks-later-model": {"caps": ["completion", "tools"], "style": "native", "bad_calls_from": 2},
     "flaky-model": {"caps": ["completion", "tools"], "style": "native", "flaky": True},
     "options-model": {"caps": ["completion", "tools"], "style": "native"},
+    "boxed-model": {"caps": ["completion"], "style": "boxed"},
     "looping-model": {"caps": ["completion", "tools"], "style": "native", "loop": 30},
 }
 BAD_CALL = 'llama-server returned invalid tool call arguments for "move_forward": unexpected end of JSON input'
@@ -73,7 +74,12 @@ class Fake(BaseHTTPRequestHandler):
             model = {**model, "style": "json"}            # a native model that was switched to JSON mode
         name, args = SCRIPT[min(turn, len(SCRIPT) - 1)]
         message = {"role": "assistant", "content": ""}
-        if model["style"] == "native" and model.get("loop") and turn == 0:
+        if model["style"] == "boxed":
+            # As GLM did: thinking never closed, the call in a half-broken answer box, no text at all.
+            message["thinking"] = (f'I could call {{"tool": "shoot", "arguments": {{}}}} but no. Okay, I know what to do.'
+                                   f'<|begin_of_box|{json.dumps({"tool": name, "arguments": args})}|end_of_box|>')
+            message["content"] = ""
+        elif model["style"] == "native" and model.get("loop") and turn == 0:
             message["tool_calls"] = [{"function": {"name": "turn_left", "arguments": {}}}] * model["loop"]
             message["content"] = "<think>" + "hmm " * 50 + "</think>Turning."
         elif model["style"] == "native":
@@ -84,7 +90,9 @@ class Fake(BaseHTTPRequestHandler):
         if not body.get("stream"):
             return self.answer(200, {"message": message, **done})
         # Streamed as Ollama does: text in pieces, each tool call in a chunk of its own, then the final chunk.
-        chunks = [{"message": {"role": "assistant", "content": piece}, "done": False}
+        chunks = [{"message": {"role": "assistant", "content": "", "thinking": message["thinking"]}, "done": False}
+                  ] if message.get("thinking") else []
+        chunks += [{"message": {"role": "assistant", "content": piece}, "done": False}
                   for piece in re.split(r"(?<=\s)", message["content"]) if piece]
         chunks += [{"message": {"role": "assistant", "content": "", "tool_calls": [call]}, "done": False}
                    for call in message.get("tool_calls", [])]
@@ -157,6 +165,17 @@ def main() -> None:
             print(f"{'ok  ' if ok else 'FAIL'} 30 calls in a reply, limit {limit}: {len(row['steps'])} steps, "
                   f"{sent} of {total} chunks read")
             failures += not ok
+    # A call inside an answer box in the thinking is carried out; one merely mentioned there is not.
+    with tempfile.TemporaryDirectory() as runs:
+        command = [sys.executable, str(TEXTSIM / "run_text.py"), "box", "--model", "boxed-model", "--host", host,
+                   "--runs", runs, "--turns", "10", "--gun", "--max-calls-per-reply", "1"]
+        subprocess.run(command, capture_output=True, text=True)
+        row = json.loads((Path(runs) / "brawl" / "box.jsonl").read_text())
+        actions = [step["action"] for step in row["steps"]]
+        ok = (row["called_finish"] and row["calls_from_thinking"] == 6 and actions.count("shoot") == 1
+              and "speak Stop!" in actions)
+        print(f"{'ok  ' if ok else 'FAIL'} call in an answer box inside thinking: {actions}")
+        failures += not ok
     # --option reaches Ollama with its value typed, and is recorded in the row.
     with tempfile.TemporaryDirectory() as runs:
         command = [sys.executable, str(TEXTSIM / "run_text.py"), "opt", "--model", "options-model", "--host", host,

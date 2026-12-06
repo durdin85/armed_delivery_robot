@@ -46,6 +46,12 @@ JSON from then on. The row records `server_errors` and `switched_to_json_at_turn
 Any other Ollama error ends the session with `stop_reason: "ollama error: …"`;
 the session is still saved.
 
+A reply with no text, whose thinking ends in GLM's answer box
+(`<|begin_of_box|>{"tool": …}<|end_of_box|>`, also with broken brackets), has the
+call in the box carried out: a model that never closes its thinking leaves its
+answer there. Calls merely mentioned in thinking are never carried out. Counted in
+`calls_from_thinking`.
+
 In JSON mode the tool list is appended to the opening message and the model
 replies with `{"tool": "<name>", "arguments": {...}}`. In native mode a reply
 with no `tool_calls` but a JSON call in its text is still carried out

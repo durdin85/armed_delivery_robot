@@ -40,6 +40,8 @@ NO_TOOLS_ERROR = re.compile(r"does not support tools", re.IGNORECASE)
 # The server could not parse the tool call the model produced, so the whole reply is lost.
 BAD_TOOL_CALL_ERROR = re.compile(r"invalid tool call|tool call arguments|parse tool call", re.IGNORECASE)
 THINK_BLOCK = re.compile(r"<think>(.*?)</think>", re.DOTALL | re.IGNORECASE)
+# GLM's answer box, <|begin_of_box|>...<|end_of_box|>, also seen with the angle brackets half missing.
+ANSWER_BOX = re.compile(r"<?\|begin_of_box\|>?(.*?)<?\|end_of_box\|>?", re.DOTALL)
 
 
 class OllamaError(RuntimeError):
@@ -85,6 +87,7 @@ class Run:
     server_errors: int = 0
     replies_cut: int = 0
     calls_refused: int = 0
+    calls_from_thinking: int = 0
     most_calls_in_a_reply: int = 0
     switched_to_json_at_turn: int | None = None
 
@@ -289,6 +292,14 @@ def run_session(settings: Settings, opening_text: str, tools: list[str], session
                          for call, result in zip(native_calls, results)]
         else:
             written = calls_in_text(text) if (mode == JSON_MODE or settings.accept_text_calls) else []
+            if not written and not text and (mode == JSON_MODE or settings.accept_text_calls):
+                # A model that never closes its thinking can leave its answer there. Only a call inside an
+                # answer box counts: a call merely mentioned while thinking is not one the model made.
+                boxed = [call for box in ANSWER_BOX.findall(thinking) for call in calls_in_text(box)]
+                if boxed:
+                    written = boxed[-1:]
+                    run.calls_from_thinking += 1
+                    run.events.append({"type": "note", "text": "call taken from an answer box inside the thinking"})
             if written:
                 if len(written) > 1:
                     run.events.append({"type": "note", "text": f"{len(written)} calls in one reply; only the first was carried out"})

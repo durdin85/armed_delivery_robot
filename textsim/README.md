@@ -68,11 +68,17 @@ reach the world (`invalid_calls`).
 - `--max-reply-tokens 4096` (default; Ollama `num_predict`): a reply that does not
   stop is cut there instead of running until the context is full. Thinking counts
   towards it. Cut replies are counted in `replies_cut`. 0 removes the limit.
-- `--max-calls-per-reply N`: carry out at most N tool calls of one reply; the rest
-  get "Not carried out" back. Default 0 carries out all, as the original. A model
-  that loops on calls can otherwise act dozens of times in one reply. The row
-  records `most_calls_in_a_reply` and `calls_refused`.
+- `--max-calls-per-reply N`: replies are streamed, and once a reply holds N tool
+  calls (native, or JSON written in its text in JSON mode) the harness stops
+  reading; Ollama cancels the rest of the generation. Only those N calls are kept
+  in the history. Default 0 reads every reply to its end and carries out all its
+  calls, as the original. A model that repeats its call (seen with a Q4_K_S
+  GLM-4.6V build: 1,551 `turn_left` in one reply) is usable with 1.
+  The row records `most_calls_in_a_reply`. A reply stopped this way reports no
+  token counts, so the context warning cannot fire for it.
 - Thinking from earlier replies is not sent back to the model; only their text and calls.
+- `--timeout`: not an option; a streamed reply fails only if Ollama sends nothing
+  for 600 s.
 - `--think true|false|low|medium|high`: passed to Ollama for thinking models.
 - `--temperature`, `--keep-alive`, `--unload` (unload the model when done),
   `--host` (or `$OLLAMA_HOST`).

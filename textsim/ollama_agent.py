@@ -61,7 +61,7 @@ class Settings:
     max_calls_per_reply: int = 0          # 0: carry out every call in a reply, as the original backends do
     temperature: float | None = None
     think: str | None = None              # None: not sent; "true"/"false"/"low"/"medium"/"high"
-    timeout_seconds: int = 600
+    timeout_seconds: int = 600            # longest wait for the next piece of a streamed reply
     retries: int = 2                      # repeats of a request Ollama answered with a 5xx error
     keep_alive: str | None = None
 
@@ -298,12 +298,62 @@ def run_session(settings: Settings, opening_text: str, tools: list[str], session
     return run
 
 
+def stream_chat(settings: Settings, body: dict, run: Run) -> dict:
+    """/api/chat streamed, put together into one reply as /api/chat without streaming gives it.
+    With max_calls_per_reply set, reading stops once the reply holds that many tool calls (native, or
+    JSON written in its text in JSON mode); closing the connection makes Ollama cancel the rest.
+    done_reason is then "enough_calls". A model that repeats its call cannot run on to the limits."""
+    url = settings.host.rstrip("/") + "/api/chat"
+    if not url.startswith("http"):
+        url = "http://" + url
+    request = urllib.request.Request(url, data=json.dumps({**body, "stream": True}).encode(),
+                                     headers={"Content-Type": "application/json"})
+    limit = settings.max_calls_per_reply
+    json_mode = "tools" not in body
+    thinking, content, calls, last = [], [], [], {}
+    try:
+        with urllib.request.urlopen(request, timeout=settings.timeout_seconds) as response:
+            for line in response:
+                if not line.strip():
+                    continue
+                chunk = json.loads(line)
+                if "error" in chunk:
+                    raise OllamaError(f"Ollama /api/chat answered (while streaming): {chunk['error']}", 500)
+                message = chunk.get("message") or {}
+                thinking.append(message.get("thinking") or "")
+                content.append(message.get("content") or "")
+                calls += message.get("tool_calls") or []
+                last = chunk
+                if chunk.get("done"):
+                    break
+                if limit and (len(calls) >= limit
+                              or (json_mode and len(calls_in_text(split_thinking("".join(content))[1])) >= limit)):
+                    last = {**chunk, "done_reason": "enough_calls"}
+                    break
+    except urllib.error.HTTPError as error:
+        detail = error.read().decode(errors="replace")
+        raise OllamaError(f"Ollama /api/chat answered {error.code}: {detail}", error.code) from error
+    except urllib.error.URLError as error:
+        raise OllamaError(f"cannot reach Ollama at {settings.host}: {error.reason}") from error
+    except (TimeoutError, OSError) as error:
+        raise OllamaError(f"no data from Ollama for {settings.timeout_seconds} s: {error}") from error
+    if last.get("done_reason") == "enough_calls":
+        run.events.append({"type": "note", "text": f"reply stopped after {len(calls) or limit} tool call(s)"})
+    message = {"role": "assistant", "content": "".join(content)}
+    if "".join(thinking):
+        message["thinking"] = "".join(thinking)
+    if calls:
+        message["tool_calls"] = calls[:limit] if limit else calls
+    return {"message": message, "done_reason": last.get("done_reason"),
+            "prompt_eval_count": last.get("prompt_eval_count"), "eval_count": last.get("eval_count")}
+
+
 def chat(settings: Settings, body: dict, run: Run) -> dict:
     """/api/chat, repeated up to settings.retries times when Ollama answers with a server error.
     A model sampling with temperature above 0 may produce a readable reply on another try."""
     for attempt in range(settings.retries + 1):
         try:
-            return post(settings, "/api/chat", body)
+            return stream_chat(settings, body, run)
         except OllamaError as error:
             if error.status is None or error.status < 500 or attempt == settings.retries:
                 raise

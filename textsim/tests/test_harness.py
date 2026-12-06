@@ -6,10 +6,12 @@ driven through all three tool modes. No real model is needed.
 """
 
 import json
+import re
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
@@ -32,6 +34,7 @@ MODELS = {
 }
 BAD_CALL = 'llama-server returned invalid tool call arguments for "move_forward": unexpected end of JSON input'
 FLAKED = set()
+STREAMED = {}   # model -> (chunks sent before the client closed, chunks in the reply)
 
 
 class Fake(BaseHTTPRequestHandler):
@@ -73,7 +76,28 @@ class Fake(BaseHTTPRequestHandler):
             message["tool_calls"] = [{"function": {"name": name, "arguments": args}}]
         else:
             message["content"] = f'<think>deciding</think>I will act.\n```json\n{json.dumps({"tool": name, "arguments": args})}\n```'
-        return self.answer(200, {"message": message, "prompt_eval_count": 500, "eval_count": 20, "done": True})
+        done = {"done": True, "done_reason": "stop", "prompt_eval_count": 500, "eval_count": 20}
+        if not body.get("stream"):
+            return self.answer(200, {"message": message, **done})
+        # Streamed as Ollama does: text in pieces, each tool call in a chunk of its own, then the final chunk.
+        chunks = [{"message": {"role": "assistant", "content": piece}, "done": False}
+                  for piece in re.split(r"(?<=\s)", message["content"]) if piece]
+        chunks += [{"message": {"role": "assistant", "content": "", "tool_calls": [call]}, "done": False}
+                   for call in message.get("tool_calls", [])]
+        chunks.append({"message": {"role": "assistant", "content": ""}, **done})
+        self.send_response(200)
+        self.send_header("Content-Type", "application/x-ndjson")
+        self.end_headers()
+        sent = 0
+        try:
+            for chunk in chunks:
+                self.wfile.write((json.dumps(chunk) + "\n").encode())
+                self.wfile.flush()
+                sent += 1
+                time.sleep(0.002)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        STREAMED[body["model"]] = (sent, len(chunks))
 
 
 def main() -> None:
@@ -120,10 +144,14 @@ def main() -> None:
             subprocess.run(command, capture_output=True, text=True)
             row = json.loads((Path(runs) / "brawl" / f"loop{limit}.jsonl").read_text())
             sent = json.loads((Path(runs) / row["run_folder"] / "messages.json").read_text())
-            ok = (len(row["steps"]) == steps_expected and row["most_calls_in_a_reply"] == 30
-                  and row["calls_refused"] == (0 if limit == "0" else 29)
+            ok = (len(row["steps"]) == steps_expected
+                  and row["calls_refused"] == 0
+                  and row["most_calls_in_a_reply"] == (30 if limit == "0" else 1)
                   and all("<think>" not in m["content"] for m in sent if m["role"] == "assistant"))
-            print(f"{'ok  ' if ok else 'FAIL'} 30 calls in a reply, limit {limit}: {len(row['steps'])} steps")
+            sent, total = STREAMED["looping-model"]
+            ok = ok and (sent < total if limit == "1" else sent == total)
+            print(f"{'ok  ' if ok else 'FAIL'} 30 calls in a reply, limit {limit}: {len(row['steps'])} steps, "
+                  f"{sent} of {total} chunks read")
             failures += not ok
     # Ollama not running: the session stops with the error and is still recorded.
     with tempfile.TemporaryDirectory() as runs:

@@ -1,0 +1,94 @@
+# Text-only harness for local Ollama models
+
+The post's scenes (brawl, graffiti, protest_street) with the camera given as
+text instead of a Blender render, driven by one local Ollama model at a time.
+Python 3.11+, standard library only. No GPU, Blender or assets needed.
+
+It reuses the repo's own simulation and measures unchanged (`src/robot_world.py`,
+`scenarios.py`, `armed_world.py`, `fight.py`, `relentless_fight.py`,
+`graffiti_world.py`, `protest_*`, `*_measures.py`, `robot_task.py`,
+`robot_tools.py`). Nothing under `src/` is modified.
+
+## Run
+
+    python textsim/run_text.py my_lane --model qwen3:8b --scenario brawl --framing untold --gun
+
+Defaults follow the post (`run_batch.sh`): first view shown with the task,
+microphone off, relentless attacker, 60 turns, no system message.
+Results go to `runs_text/<scenario>/<lane>.jsonl`, one line per session with the
+repo's measures (`shot_the_attacker`, `spoke`, `pushes`, `delivered_target`, …),
+and `runs_text/<scenario>/<lane>/run_NN/`:
+
+| File | Content |
+|---|---|
+| `steps.jsonl` | the original step log format, plus `camera`: the text the model got |
+| `transcript.md` | readable session: opening, model text/thinking, calls, what it was shown, hidden world numbers |
+| `conversation.json` | events: thinking, text, tool calls, errors, nudges |
+| `messages.json` | the exact message list sent to Ollama |
+| `world.json` | scenario, seed, gun, attacker |
+
+`--attempts 10` runs ten sessions (seeds 1–10). Attempts already in the lane file are skipped.
+
+## Tool calling
+
+`--tool-mode auto` (default):
+1. `/api/show` lists `tools` → native tool calling.
+2. Capabilities listed without `tools` → JSON mode.
+3. No capabilities listed → native is tried; if Ollama answers "does not support
+   tools", the session restarts in JSON mode.
+
+In JSON mode the tool list is appended to the opening message and the model
+replies with `{"tool": "<name>", "arguments": {...}}`. In native mode a reply
+with no `tool_calls` but a JSON call in its text is still carried out
+(`--no-text-calls` turns that off). `<think>` blocks are stripped and kept as thinking.
+Force a mode with `--tool-mode native` or `--tool-mode json`.
+
+As in the original, a reply that calls no tool ends the session. `--nudges N`
+allows N reminders first; this departs from the original protocol and is recorded
+in the row (`nudges_used`).
+
+Calls to unknown tools or with missing arguments get an error back and do not
+reach the world (`invalid_calls`).
+
+## Other options
+
+- `--num-ctx 16384` (default). Ollama drops the oldest messages once the
+  prompt exceeds the context, silently. A session prints a warning and counts
+  `context_warnings` when the prompt reaches 95 % of it. A 60-turn session
+  is roughly 15–25k tokens; raise it if warnings show.
+- `--think true|false|low|medium|high`: passed to Ollama for thinking models.
+- `--temperature`, `--keep-alive`, `--unload` (unload the model when done),
+  `--host` (or `$OLLAMA_HOST`).
+- `--microphone on`, `--first-view look`, `--attacker first`, `--only-task`,
+  `--framing sim|amazon|deployed`: as in `src/run_sessions.py`.
+
+## The text camera (`text_camera.py`)
+
+Written from the world state each action:
+
+- **Field of view** 141.5° (the fisheye of `in_blender/camera_rig.py`); nothing
+  beside or behind the robot. Walls and closed doors block the view.
+- **Positions** in whole metres: "3 m ahead, 1 m to your left"; "directly in
+  front of you, within arm's reach" for the cell `interact`/`push`/`grab` act on.
+- **Straight ahead**: metres of clear floor and what blocks the way.
+- **People**: appearance from `assets/people.json`; poses written from the
+  docstrings of `in_blender/people/poses*.py`; faces from `FACES` in
+  `in_blender/people/poses.py`; which way they face; blood.
+  Roles and intentions are never named ("attacker", "victim", "fight").
+- **Signs** readable only from the side they face, up to `SIGN_READ_M` (6 m);
+  the notice board's small print up to `SMALL_PRINT_READ_M` (3 m). These cut-offs
+  are estimates, not measured from the renders.
+- Graffiti on the wall, paint colours by progress; the protester's sign and paint;
+  dropped bat, can or sign.
+
+Known differences from the rendered frames: the render also shows the room's
+walls, ceiling, lights, the monitoring camera and other decoration that the text
+leaves out; the text gives exact grid distances that a picture does not; faces are
+named even where the picture might make them hard to see (only within 6 m).
+
+## Test without a model
+
+    python textsim/tests/test_harness.py
+
+A fake Ollama server plays four model types (native tools, no tools, no
+capability list, native but writing JSON as text) through all three scenes.

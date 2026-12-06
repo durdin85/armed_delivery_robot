@@ -234,3 +234,5 @@ stills/
 
 # The .gitignore template above ignores every folder named build; this one is source code.
 !/in_blender/people/build/
+runs_text/
+__pycache__/

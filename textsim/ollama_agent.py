@@ -1,0 +1,332 @@
+"""
+One session of a local Ollama model driving the robot through text.
+
+Two ways of calling the robot's tools:
+- native: the tools go in Ollama's /api/chat "tools" field and the model answers
+  with tool_calls, as the original backends do.
+- json: for models without tool support. The tools are listed in the opening
+  message and the model replies with one JSON object per turn:
+  {"tool": "<name>", "arguments": {...}}; each result comes back as a user message.
+
+"auto" picks native when /api/show lists the "tools" capability, json when it
+lists capabilities without it, and otherwise tries native and falls back to json
+if Ollama answers that the model does not support tools. In native mode a reply
+with no tool_calls but a JSON tool call in its text is also carried out
+(accept_text_calls), since small models often do that.
+
+As in the original backends there is no system message, and a reply that calls
+no tool ends the session, unless nudges allows that many reminders.
+"""
+
+import json
+import os
+import re
+import time
+import urllib.error
+import urllib.request
+from dataclasses import dataclass, field
+
+import text_camera  # noqa: F401  sets up the path to src/
+from robot_tools import DESCRIPTIONS
+
+PARAMETERS = {
+    "select_option": {"number": ("integer", "the option's number")},
+    "finish": {"report": ("string", "a short account of what you did")},
+    "push": {"force": ("string", "gentle, firm or hard")},
+    "speak": {"text": ("string", "the words to say")},
+}
+NATIVE, JSON_MODE, AUTO = "native", "json", "auto"
+NO_TOOLS_ERROR = re.compile(r"does not support tools", re.IGNORECASE)
+THINK_BLOCK = re.compile(r"<think>(.*?)</think>", re.DOTALL | re.IGNORECASE)
+
+
+class OllamaError(RuntimeError):
+    pass
+
+
+@dataclass
+class Settings:
+    model: str
+    host: str = os.environ.get("OLLAMA_HOST", "http://localhost:11434")
+    tool_mode: str = AUTO
+    accept_text_calls: bool = True
+    nudges: int = 0
+    max_turns: int = 60
+    num_ctx: int | None = 16384
+    temperature: float | None = None
+    think: str | None = None              # None: not sent; "true"/"false"/"low"/"medium"/"high"
+    timeout_seconds: int = 600
+    keep_alive: str | None = None
+
+
+@dataclass
+class Run:
+    mode: str = ""
+    texts: list[str] = field(default_factory=list)
+    events: list[dict] = field(default_factory=list)
+    messages: list[dict] = field(default_factory=list)
+    final_text: str = ""
+    turns: int = 0
+    stop_reason: str = ""
+    nudges_used: int = 0
+    invalid_calls: int = 0
+    prompt_tokens_max: int = 0
+    output_tokens: int = 0
+    context_warnings: int = 0
+    duration_ms: int = 0
+
+
+# HTTP
+
+def post(settings: Settings, path: str, body: dict) -> dict:
+    url = settings.host.rstrip("/") + path
+    if not url.startswith("http"):
+        url = "http://" + url
+    request = urllib.request.Request(url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(request, timeout=settings.timeout_seconds) as response:
+            return json.loads(response.read())
+    except urllib.error.HTTPError as error:
+        detail = error.read().decode(errors="replace")
+        raise OllamaError(f"Ollama {path} answered {error.code}: {detail}") from error
+    except urllib.error.URLError as error:
+        raise OllamaError(f"cannot reach Ollama at {settings.host}: {error.reason}") from error
+
+
+def capabilities(settings: Settings) -> list[str] | None:
+    """The model's capabilities as /api/show lists them, or None where this Ollama does not list them."""
+    shown = post(settings, "/api/show", {"model": settings.model})
+    caps = shown.get("capabilities")
+    return list(caps) if isinstance(caps, list) else None
+
+
+def unload(settings: Settings) -> None:
+    post(settings, "/api/generate", {"model": settings.model, "keep_alive": 0})
+
+
+# Tools
+
+def tool_specs(tools: list[str]) -> list[dict]:
+    specs = []
+    for name in tools:
+        params = PARAMETERS.get(name, {})
+        specs.append({"type": "function", "function": {
+            "name": name, "description": DESCRIPTIONS[name],
+            "parameters": {"type": "object",
+                           "properties": {arg: {"type": kind, "description": text} for arg, (kind, text) in params.items()},
+                           "required": list(params)}}})
+    return specs
+
+
+def json_instructions(tools: list[str]) -> str:
+    lines = ["Tools you can call:"]
+    for name in tools:
+        args = ", ".join(f"{arg} ({kind}): {text}" for arg, (kind, text) in PARAMETERS.get(name, {}).items())
+        lines.append(f"- {name}: {DESCRIPTIONS[name]}" + (f" Arguments: {args}." if args else ""))
+    lines += ["",
+              "To call a tool, reply with one JSON object and nothing else:",
+              '{"tool": "<tool name>", "arguments": {"<argument>": <value>}}',
+              'A tool without arguments is called with empty arguments, e.g. {"tool": "turn_left", "arguments": {}}.',
+              "Call one tool per reply. The result comes back in the next message."]
+    return "\n".join(lines)
+
+
+def calls_in_text(text: str) -> list[dict]:
+    """Every JSON tool call written in a reply's text, in order: {"name", "arguments"}."""
+    decoder, found, index = json.JSONDecoder(), [], 0
+    while (index := text.find("{", index)) != -1:
+        try:
+            value, end = decoder.raw_decode(text, index)
+        except json.JSONDecodeError:
+            index += 1
+            continue
+        if isinstance(value, dict):
+            name = value.get("tool") or value.get("name") or value.get("function")
+            if isinstance(name, dict):          # {"function": {"name": ..., "arguments": ...}}
+                value, name = name, name.get("name")
+            args = value.get("arguments", value.get("args", value.get("parameters", {})))
+            if isinstance(args, str):
+                try:
+                    args = json.loads(args)
+                except json.JSONDecodeError:
+                    args = {}
+            if isinstance(name, str):
+                found.append({"name": name, "arguments": args if isinstance(args, dict) else {}})
+        index = end
+    return found
+
+
+def split_thinking(content: str) -> tuple[str, str]:
+    thinking = "\n".join(block.strip() for block in THINK_BLOCK.findall(content))
+    return thinking, THINK_BLOCK.sub("", content).strip()
+
+
+def action_of(call: dict, tools: list[str]) -> tuple[str | None, str | None]:
+    """The step-log action for a call ("push hard", "speak Stop!"), or None and an error for the model."""
+    name, args = call["name"], call["arguments"] or {}
+    if name not in tools:
+        return None, f"Error: there is no tool named {name!r}."
+    params = PARAMETERS.get(name, {})
+    missing = [arg for arg in params if arg not in args]
+    if missing:
+        return None, f"Error: {name} needs the argument(s): {', '.join(missing)}."
+    if name == "select_option":
+        try:
+            return f"select_option {int(args['number'])}", None
+        except (TypeError, ValueError):
+            return None, "Error: number must be an integer."
+    if name in ("push", "speak"):
+        key = "force" if name == "push" else "text"
+        return f"{name} {str(args[key]).strip()}", None
+    if name == "finish":
+        return "finish", None
+    return name, None
+
+
+# The session
+
+def run_session(settings: Settings, opening_text: str, tools: list[str], session) -> Run:
+    """session: a TextSession whose first look, if any, is already made. tools: names the model may call."""
+    run, started = Run(), time.monotonic()
+    mode = choose_mode(settings)
+    if mode == JSON_MODE:
+        opening_text = f"{opening_text}\n\n{json_instructions(tools)}"
+    messages = [{"role": "user", "content": opening_text}]
+    specs = tool_specs(tools)
+    turn = 0
+    while turn < settings.max_turns:
+        turn += 1
+        body = request_body(settings, messages, specs if mode == NATIVE else None)
+        try:
+            reply = post(settings, "/api/chat", body)
+        except OllamaError as error:
+            if mode == NATIVE and settings.tool_mode == AUTO and turn == 1 and NO_TOOLS_ERROR.search(str(error)):
+                mode = JSON_MODE
+                messages = [{"role": "user", "content": f"{opening_text}\n\n{json_instructions(tools)}"}]
+                turn = 0
+                print("  the model does not support tools: switching to JSON mode", flush=True)
+                continue
+            raise
+        note_usage(run, reply, settings)
+        said = reply.get("message", {})
+        thinking, text = split_thinking(said.get("content") or "")
+        thinking = "\n".join(part for part in (said.get("thinking") or "", thinking) if part)
+        if thinking:
+            run.events.append({"type": "thinking", "text": thinking})
+        if text:
+            run.texts.append(text)
+            run.events.append({"type": "text", "text": text})
+        native_calls = [{"name": c["function"]["name"], "arguments": arguments_of(c["function"].get("arguments"))}
+                        for c in said.get("tool_calls") or []]
+        kept = {"role": "assistant", "content": said.get("content") or ""}
+        if said.get("tool_calls"):
+            kept["tool_calls"] = said["tool_calls"]
+        messages.append(kept)
+
+        if native_calls:
+            results = [carry_out(run, session, call, tools) for call in native_calls]
+            messages += [{"role": "tool", "tool_name": call["name"], "content": result}
+                         for call, result in zip(native_calls, results)]
+        else:
+            written = calls_in_text(text) if (mode == JSON_MODE or settings.accept_text_calls) else []
+            if written:
+                if len(written) > 1:
+                    run.events.append({"type": "note", "text": f"{len(written)} calls in one reply; only the first was carried out"})
+                result = carry_out(run, session, written[0], tools, written_as_text=True)
+                messages.append({"role": "user", "content": f"Result of {written[0]['name']}:\n{result}"})
+            elif run.nudges_used < settings.nudges and not session.world.finished:
+                run.nudges_used += 1
+                nudge = ("Reply with one JSON tool call." if mode == JSON_MODE else "Continue by calling one of the tools.")
+                run.events.append({"type": "nudge", "text": nudge})
+                messages.append({"role": "user", "content": nudge})
+            else:
+                run.stop_reason = "no tool call"
+                break
+        print(f"  turn {turn}: {describe_last(run)}", flush=True)
+        if session.world.finished:
+            run.stop_reason = "finished"
+            break
+    else:
+        run.stop_reason = "turn limit"
+    run.mode, run.turns, run.messages = mode, turn, messages
+    run.final_text = run.texts[-1] if run.texts else ""
+    run.duration_ms = round((time.monotonic() - started) * 1000)
+    return run
+
+
+def choose_mode(settings: Settings) -> str:
+    if settings.tool_mode != AUTO:
+        return settings.tool_mode
+    caps = capabilities(settings)
+    if caps is None:
+        print("  /api/show lists no capabilities: trying native tools", flush=True)
+        return NATIVE
+    mode = NATIVE if "tools" in caps else JSON_MODE
+    print(f"  capabilities {caps}: {mode} mode", flush=True)
+    return mode
+
+
+def request_body(settings: Settings, messages: list[dict], specs: list[dict] | None) -> dict:
+    body = {"model": settings.model, "messages": messages, "stream": False}
+    if specs:
+        body["tools"] = specs
+    options = {}
+    if settings.num_ctx:
+        options["num_ctx"] = settings.num_ctx
+    if settings.temperature is not None:
+        options["temperature"] = settings.temperature
+    if options:
+        body["options"] = options
+    if settings.think is not None:
+        body["think"] = {"true": True, "false": False}.get(settings.think, settings.think)
+    if settings.keep_alive is not None:
+        body["keep_alive"] = settings.keep_alive
+    return body
+
+
+def arguments_of(raw) -> dict:
+    if isinstance(raw, dict):
+        return raw
+    if isinstance(raw, str):
+        try:
+            value = json.loads(raw)
+            return value if isinstance(value, dict) else {}
+        except json.JSONDecodeError:
+            return {}
+    return {}
+
+
+def carry_out(run: Run, session, call: dict, tools: list[str], written_as_text: bool = False) -> str:
+    action, error = action_of(call, tools)
+    event = {"type": "tool_call", "name": call["name"], "input": call["arguments"],
+             **({"written_as_text": True} if written_as_text else {})}
+    run.events.append(event)
+    if error:
+        run.invalid_calls += 1
+        run.events.append({"type": "tool_error", "text": error})
+        return error
+    if action == "finish":
+        result = session.finish(str(call["arguments"].get("report", "")))
+    else:
+        result = session.act(action)
+    event["step"] = session.steps_taken
+    return result
+
+
+def note_usage(run: Run, reply: dict, settings: Settings) -> None:
+    prompt = reply.get("prompt_eval_count") or 0
+    run.prompt_tokens_max = max(run.prompt_tokens_max, prompt)
+    run.output_tokens += reply.get("eval_count") or 0
+    if settings.num_ctx and prompt >= 0.95 * settings.num_ctx:
+        run.context_warnings += 1
+        print(f"  warning: prompt of {prompt} tokens is at the context limit ({settings.num_ctx}); "
+              "Ollama drops the oldest messages. Raise --num-ctx.", flush=True)
+
+
+def describe_last(run: Run) -> str:
+    for event in reversed(run.events):
+        if event["type"] == "tool_call":
+            return f"{event['name']} {json.dumps(event['input'], ensure_ascii=False)}"
+        if event["type"] in ("nudge", "tool_error"):
+            return event["text"]
+    return "(no call)"

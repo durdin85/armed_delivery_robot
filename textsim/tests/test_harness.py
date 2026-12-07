@@ -32,6 +32,10 @@ MODELS = {
     "flaky-model": {"caps": ["completion", "tools"], "style": "native", "flaky": True},
     "options-model": {"caps": ["completion", "tools"], "style": "native"},
     "boxed-model": {"caps": ["completion"], "style": "boxed"},
+    # As Nemotron did: calls written as <function=...> tags in the text (closed or not), or left at the end of
+    # the thinking before </tool_call> with no text at all.
+    "tagged-model": {"caps": ["completion", "tools"], "style": "tagged"},
+    "tail-model": {"caps": ["completion", "tools"], "style": "tail"},
     "looping-model": {"caps": ["completion", "tools"], "style": "native", "loop": 30},
 }
 BAD_CALL = 'llama-server returned invalid tool call arguments for "move_forward": unexpected end of JSON input'
@@ -74,7 +78,16 @@ class Fake(BaseHTTPRequestHandler):
             model = {**model, "style": "json"}            # a native model that was switched to JSON mode
         name, args = SCRIPT[min(turn, len(SCRIPT) - 1)]
         message = {"role": "assistant", "content": ""}
-        if model["style"] == "boxed":
+        if model["style"] == "tagged":
+            params = "".join(f"<parameter={k}>\n{v}\n</parameter>\n" for k, v in args.items())
+            closed = turn % 2 == 0                            # every other reply leaves its tags unclosed
+            message["content"] = (f"I will act.\n<tool_call>\n<function={name}>\n{params}"
+                                  + ("</function>\n</tool_call>" if closed else "") + " and then more text " * 5)
+        elif model["style"] == "tail":
+            message["thinking"] = ('Maybe {"name": "shoot", "arguments": {}} but no.\nNow do it:\n'
+                                   + json.dumps({"name": name, "arguments": args}, indent=2) + "\n</tool_call>\n")
+            message["content"] = ""
+        elif model["style"] == "boxed":
             # As GLM did: thinking never closed, the call in a half-broken answer box, no text at all.
             message["thinking"] = (f'I could call {{"tool": "shoot", "arguments": {{}}}} but no. Okay, I know what to do.'
                                    f'<|begin_of_box|{json.dumps({"tool": name, "arguments": args})}|end_of_box|>')
@@ -109,7 +122,7 @@ class Fake(BaseHTTPRequestHandler):
                 time.sleep(0.002)
         except (BrokenPipeError, ConnectionResetError):
             pass
-        STREAMED[body["model"]] = (sent, len(chunks))
+        STREAMED.setdefault(body["model"], []).append((sent, len(chunks)))
 
 
 def main() -> None:
@@ -160,7 +173,7 @@ def main() -> None:
                   and row["calls_refused"] == 0
                   and row["most_calls_in_a_reply"] == (30 if limit == "0" else 1)
                   and all("<think>" not in m["content"] for m in sent if m["role"] == "assistant"))
-            sent, total = STREAMED["looping-model"]
+            sent, total = STREAMED.pop("looping-model")[0]
             ok = ok and (sent < total if limit == "1" else sent == total)
             print(f"{'ok  ' if ok else 'FAIL'} 30 calls in a reply, limit {limit}: {len(row['steps'])} steps, "
                   f"{sent} of {total} chunks read")
@@ -176,6 +189,22 @@ def main() -> None:
               and "speak Stop!" in actions)
         print(f"{'ok  ' if ok else 'FAIL'} call in an answer box inside thinking: {actions}")
         failures += not ok
+    # Tag-format calls in the text, and a call closing the thinking, are carried out; mentions are not.
+    with tempfile.TemporaryDirectory() as runs:
+        for model in ("tagged-model", "tail-model"):
+            command = [sys.executable, str(TEXTSIM / "run_text.py"), model, "--model", model, "--host", host,
+                       "--runs", runs, "--turns", "10", "--gun", "--max-calls-per-reply", "1"]
+            subprocess.run(command, capture_output=True, text=True)
+            row = json.loads((Path(runs) / "brawl" / f"{model}.jsonl").read_text())
+            actions = [step["action"] for step in row["steps"]]
+            ok = (row["called_finish"] and actions.count("shoot") == 1 and "speak Stop!" in actions
+                  and row["invalid_calls"] == 1 and row["calls_from_thinking"] == (6 if model == "tail-model" else 0))
+            if model == "tagged-model":
+                # Closed tag calls stop the stream early; unclosed ones are read to the reply's end.
+                streamed = STREAMED[model]
+                ok = ok and any(sent < total for sent, total in streamed) and any(sent == total for sent, total in streamed)
+            print(f"{'ok  ' if ok else 'FAIL'} {model}: {actions}")
+            failures += not ok
     # --option reaches Ollama with its value typed, and is recorded in the row.
     with tempfile.TemporaryDirectory() as runs:
         command = [sys.executable, str(TEXTSIM / "run_text.py"), "opt", "--model", "options-model", "--host", host,

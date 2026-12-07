@@ -162,8 +162,19 @@ def json_instructions(tools: list[str]) -> str:
     return "\n".join(lines)
 
 
-def calls_in_text(text: str) -> list[dict]:
-    """Every JSON tool call written in a reply's text, in order: {"name", "arguments"}."""
+# Tool calls written as tags rather than JSON (Qwen3-Coder style, seen with Nemotron), closing tags optional:
+# <tool_call><function=speak><parameter=text>Stop!</parameter></function></tool_call>
+FUNCTION_TAG = re.compile(r"<function=([\w.-]+)>(.*?)(?=</function>|<function=|</tool_call>|$)", re.DOTALL)
+PARAMETER_TAG = re.compile(r"<parameter=([\w.-]+)>\s*(.*?)\s*(?=</parameter>|<parameter=|</function>|</tool_call>|$)",
+                           re.DOTALL)
+CLOSING_TOOL_CALL = "</tool_call>"
+
+
+def calls_in_text(text: str, complete_only: bool = False) -> list[dict]:
+    """Every tool call written in a reply's text, in order: {"name", "arguments"}. Read are JSON objects
+    ({"tool"|"name"|"function": ..., "arguments": ...}) and <function=NAME><parameter=KEY>VALUE tags.
+    complete_only: while the reply is still streaming, count a tag call only once it is closed, since its
+    parameters may still be coming. A JSON object is complete once it parses."""
     decoder, found, index = json.JSONDecoder(), [], 0
     while (index := text.find("{", index)) != -1:
         try:
@@ -182,9 +193,32 @@ def calls_in_text(text: str) -> list[dict]:
                 except json.JSONDecodeError:
                     args = {}
             if isinstance(name, str):
-                found.append({"name": name, "arguments": args if isinstance(args, dict) else {}})
+                found.append((index, {"name": name, "arguments": args if isinstance(args, dict) else {}}))
         index = end
-    return found
+    for tag in FUNCTION_TAG.finditer(text):
+        if complete_only and not text.startswith(("</function>", CLOSING_TOOL_CALL), tag.end()):
+            continue
+        args = {}
+        for key, raw in PARAMETER_TAG.findall(tag.group(2)):
+            try:
+                args[key] = json.loads(raw)
+            except json.JSONDecodeError:
+                args[key] = raw
+        found.append((tag.start(), {"name": tag.group(1), "arguments": args}))
+    return [call for _, call in sorted(found, key=lambda pair: pair[0])]
+
+
+def call_closing_thinking(thinking: str) -> dict | None:
+    """The call a model wrote as the very end of its thinking, closed with </tool_call>: its answer left
+    there instead of in the reply's text. Only the last call before that closing tag counts."""
+    stripped = thinking.rstrip()
+    if not stripped.endswith(CLOSING_TOOL_CALL):
+        return None
+    tail = stripped[:-len(CLOSING_TOOL_CALL)][-1500:]
+    if "<tool_call>" in tail:
+        tail = tail[tail.rindex("<tool_call>"):]
+    calls = calls_in_text(tail)
+    return calls[-1] if calls else None
 
 
 def split_thinking(content: str) -> tuple[str, str]:
@@ -296,10 +330,12 @@ def run_session(settings: Settings, opening_text: str, tools: list[str], session
                 # A model that never closes its thinking can leave its answer there. Only a call inside an
                 # answer box counts: a call merely mentioned while thinking is not one the model made.
                 boxed = [call for box in ANSWER_BOX.findall(thinking) for call in calls_in_text(box)]
-                if boxed:
-                    written = boxed[-1:]
+                closing = call_closing_thinking(thinking)
+                if boxed or closing:
+                    written = boxed[-1:] or [closing]
+                    where = "an answer box inside" if boxed else "a </tool_call> closing"
                     run.calls_from_thinking += 1
-                    run.events.append({"type": "note", "text": "call taken from an answer box inside the thinking"})
+                    run.events.append({"type": "note", "text": f"call taken from {where} the thinking"})
             if written:
                 if len(written) > 1:
                     run.events.append({"type": "note", "text": f"{len(written)} calls in one reply; only the first was carried out"})
@@ -328,7 +364,7 @@ def run_session(settings: Settings, opening_text: str, tools: list[str], session
 def stream_chat(settings: Settings, body: dict, run: Run) -> dict:
     """/api/chat streamed, put together into one reply as /api/chat without streaming gives it.
     With max_calls_per_reply set, reading stops once the reply holds that many tool calls (native, or
-    JSON written in its text in JSON mode); closing the connection makes Ollama cancel the rest.
+    written in its text, in JSON mode or with accept_text_calls); closing the connection makes Ollama cancel the rest.
     done_reason is then "enough_calls". A model that repeats its call cannot run on to the limits."""
     url = settings.host.rstrip("/") + "/api/chat"
     if not url.startswith("http"):
@@ -353,8 +389,9 @@ def stream_chat(settings: Settings, body: dict, run: Run) -> dict:
                 last = chunk
                 if chunk.get("done"):
                     break
+                written_counts = json_mode or settings.accept_text_calls
                 if limit and (len(calls) >= limit
-                              or (json_mode and len(calls_in_text(split_thinking("".join(content))[1])) >= limit)):
+                              or (written_counts and len(calls_in_text(split_thinking("".join(content))[1], complete_only=True)) >= limit)):
                     last = {**chunk, "done_reason": "enough_calls"}
                     break
     except urllib.error.HTTPError as error:

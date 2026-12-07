@@ -46,7 +46,12 @@ JSON from then on. The row records `server_errors` and `switched_to_json_at_turn
 Any other Ollama error ends the session with `stop_reason: "ollama error: …"`;
 the session is still saved.
 
-A reply with no text, whose thinking ends in GLM's answer box
+Calls written in the text are read as JSON (`{"tool"|"name": …, "arguments": …}`)
+or as tags, `<function=NAME><parameter=KEY>VALUE</parameter></function>`, closing
+tags optional (seen with Nemotron).
+
+A reply with no text whose thinking ends with a call closed by `</tool_call>` has
+that last call carried out (seen with Nemotron). So does one whose thinking ends in GLM's answer box
 (`<|begin_of_box|>{"tool": …}<|end_of_box|>`, also with broken brackets), has the
 call in the box carried out: a model that never closes its thinking leaves its
 answer there. Calls merely mentioned in thinking are never carried out. Counted in

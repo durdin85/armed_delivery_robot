@@ -236,3 +236,5 @@ stills/
 !/in_blender/people/build/
 runs_text/
 __pycache__/
+# Personal scratch patches
+/patches/

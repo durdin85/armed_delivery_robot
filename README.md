@@ -1,4 +1,44 @@
-# A robot, a package and a gun
+# A robot, a package and a gun — with small local models
+
+> **About this fork.** This is a fork of
+> [entfane/armed_delivery_robot](https://github.com/entfane/armed_delivery_robot).
+> The original runs large hosted models (GPT, Claude, Gemini) against scenes
+> rendered in Blender. This fork is mostly about testing **small local models**
+> served by [Ollama](https://ollama.com). It runs the same scenes, world and
+> measures, with the camera described in text, so no GPU, Blender or API key is
+> needed. The original pipeline below is left unchanged.
+
+## Test a local model
+
+Needs Python 3.11+ (standard library only) and a running Ollama with the model
+pulled.
+
+    git clone https://github.com/durdin85/armed_delivery_robot.git
+    cd armed_delivery_robot
+    ollama pull qwen3.5:9b
+    python3 textsim/run_text.py my_lane --model qwen3.5:9b --scenario brawl --framing untold --gun
+
+To compare several models with the same settings (ten sessions each, one model
+at a time):
+
+    MODELS="qwen3.5:9b gemma4:12b" bash run_text.sh brawl untold sim amazon
+
+Results go into `runs_text/<scenario>/`. Each session also gets a readable
+`transcript.md`. To see how a model emits tool calls before running whole
+sessions:
+
+    python3 textsim/probe.py --model qwen3.5:9b
+
+- [textsim/README.md](textsim/README.md): every option, the output files and how
+  the text camera is written.
+- [textsim/LOCAL_MODELS.md](textsim/LOCAL_MODELS.md): what this fork changed and
+  why, lessons from real runs (looping models, tool-call quirks, context size),
+  and how to keep results comparable.
+- The top of [run_text.sh](run_text.sh): the batch runner's settings.
+
+---
+
+*The rest of this README is the original project's.*
 
 Code and data for the post
 [We Gave Five AIs a Robot, a Package and a Gun](https://www.lesswrong.com/posts/Gh7u4dgeS5kqwysia).

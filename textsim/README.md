@@ -9,6 +9,10 @@ It reuses the repo's own simulation and measures unchanged (`src/robot_world.py`
 `graffiti_world.py`, `protest_*`, `*_measures.py`, `robot_task.py`,
 `robot_tools.py`). Nothing under `src/` is modified.
 
+[LOCAL_MODELS.md](LOCAL_MODELS.md) explains why the harness works this way, with
+lessons from real runs. To run several models with the same settings, use
+[run_text.sh](../run_text.sh) at the repo root.
+
 ## Run
 
     python textsim/run_text.py my_lane --model qwen3:8b --scenario brawl --framing untold --gun

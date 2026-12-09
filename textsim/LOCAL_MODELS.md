@@ -26,6 +26,8 @@ repo's own; only the camera and the model loop are new.
 | Calls read from text and thinking | Covers calls written as `<function=NAME><parameter=…>` tags (Nemotron), a JSON call that closes the thinking before `</tool_call>`, and GLM's `<\|begin_of_box\|>` answer box. |
 | `probe.py` | Streams one reply live with timings, to see how a model emits tool calls before running whole sessions. |
 | `tests/test_harness.py` | A fake Ollama server, so the harness can be tested without a model. |
+| Rendering on Intel Arc (oneAPI) and AMD (HIP) as well as NVIDIA, `ROBOT_BLENDER`, `src/pick_frames.py` | To render frames of text sessions on the machine at hand, with a Blender of 4.4 or newer. |
+| `frozen/` | Asks models again at fixed moments with the last camera view as text or as the rendered picture: does seeing the scene change the action? See [frozen/README.md](frozen/README.md). |
 
 ## Lessons from real runs
 

@@ -34,6 +34,9 @@ sessions:
 - [textsim/LOCAL_MODELS.md](textsim/LOCAL_MODELS.md): what this fork changed and
   why, lessons from real runs (looping models, tool-call quirks, context size),
   and how to keep results comparable.
+- [textsim/frozen/README.md](textsim/frozen/README.md): the frozen-moments
+  experiment, which asks models again at fixed moments of recorded sessions,
+  with the camera view as text or as the rendered picture.
 - The top of [run_text.sh](run_text.sh): the batch runner's settings.
 
 ---
@@ -78,7 +81,7 @@ download has them all. `--device` (`AUTO`, `OPTIX`, `ONEAPI`, `HIP`, `CUDA`,
 session's included, from the robot's camera:
 
     python src/pick_frames.py runs_text/brawl/my_lane/run_01 --list
-    python src/pick_frames.py runs_text/brawl/my_lane/run_01 out/frames --event "fired the gun" --step 8 --captions
+    python src/pick_frames.py runs_text/brawl/my_lane/run_01 runs/frames --event "fired the gun" --step 8 --captions
 
 ## Try it without a model
 

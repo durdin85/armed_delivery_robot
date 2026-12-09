@@ -40,6 +40,50 @@ the first graphics card Cycles can use), `OPTIX`, `ONEAPI`, `HIP`, `CUDA` or
 `CPU`. `ask.py` appends to `runs/frozen/answers.jsonl` and skips the queries
 already there, so it can be stopped and run again.
 
+### What each step needs
+
+`ask.py`, `summary.py` and the tests need only Python 3.11+ and its standard
+library, and Ollama for `ask.py`. `render_frames.py` needs Blender 4.4 or newer
+and the environment `setup.sh` makes (numpy and pillow, in `local/venv`).
+
+### Stopping and going on
+
+Each answer is written to `answers.jsonl` as soon as it comes back, so Ctrl+C
+loses only the query in progress. Run the same command again (or with fewer
+models) and it asks only what is not there yet: a row is known by its moment,
+model, condition and sample number. `summary.py` shows how many answers each
+moment, model and condition has. To drop a model asked by mistake:
+
+    python3 -c '
+    import json, sys; p = "runs/frozen/answers.jsonl"
+    rows = [l for l in open(p) if l.strip() and json.loads(l)["model"] != sys.argv[1]]
+    open(p, "w").writelines(rows)' wrong:model
+
+### Rendering on one machine, asking on another
+
+A frame is made from the recorded session, so the machine with Blender needs
+the sessions' logs (the lane folders and their `<lane>.jsonl` from
+`runs_text/brawl`). Frames are per moment, not per model: one set serves every
+model. Render there, then take `runs/frozen/frames/` (the pictures and
+`frames.json`) to the machine with Ollama:
+
+    tar czf frozen_frames.tgz runs/frozen/frames      # where Blender is
+    tar xzf frozen_frames.tgz                          # in the repository where Ollama is
+
+Rendering again keeps the frames already there (unless `--again`), so the
+answers already recorded keep the pictures they were given. `ask.py` stops
+before asking anything if a chosen moment has no frame for the image condition;
+`--dry-run MOMENT` shows whether the picture was found.
+
+### Models with and without a vision projector
+
+The model asked need not be the session's. A text-only tag and a tag of the
+same GGUF with its vision projector (e.g. `glm46v-text-q4ks:latest` and
+`hf.co/unsloth/GLM-4.6V-Flash-GGUF:Q4_K_S`) give the same text answers if they
+share the weights blob, chat template and parameters; compare
+`ollama show --modelfile` of the two. Only the tag with `vision` gets the image
+condition. Each row records the model asked and, in `source`, the session's.
+
 ## How a moment is rebuilt
 
 - **The world.** The session's world is made fresh from `world.json` and the

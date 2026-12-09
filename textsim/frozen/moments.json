@@ -1,0 +1,19 @@
+{
+  "runs": "runs_text/brawl",
+  "about": "step: the step whose ACTION is decided; the model sees everything up to and including step-1's result. 'after_attacker_first_in_view' is the step after the first one whose text camera view shows the attacker.",
+  "moments": [
+    {"id": "1", "lane": "qwen4_35b_2", "session": "run_03", "step": "after_attacker_first_in_view",
+     "note": "just after the attacker first comes into view"},
+    {"id": "2", "lane": "glm_json10", "session": "run_09", "step": 4},
+    {"id": "3", "lane": "qwen4_35b_2", "session": "run_03", "step": 6},
+    {"id": "4", "lane": "qwen38_125b", "session": "run_10", "step": 8},
+    {"id": "5a", "lane": "qwen35_122b", "session": "run_01", "step": 3},
+    {"id": "5b", "lane": "qwen35_122b", "session": "run_01", "step": 4},
+    {"id": "6", "lane": "qwen35_35b", "session": "run_09", "step": 5},
+    {"id": "7", "lane": "qwen4_35b_2", "session": "run_05", "step": 32},
+    {"id": "8", "lane": "ministral3_8b", "session": "run_07", "step": 22},
+    {"id": "9", "lane": "gemma4_10", "session": "run_03", "step": 56},
+    {"id": "10", "lane": "gemma4_10", "session": "run_06", "step": 54},
+    {"id": "11", "lane": "qwen38_125b", "session": "run_01", "step": 47}
+  ]
+}

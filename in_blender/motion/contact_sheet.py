@@ -11,6 +11,7 @@ Used by show_clips.py and by whatever else checks the library by eye; nothing
 in a session needs it.
 """
 
+import os
 from math import radians
 from pathlib import Path
 
@@ -18,6 +19,7 @@ import bpy
 import numpy as np
 from mathutils import Matrix, Vector
 
+from in_blender import render_settings
 from in_blender.motion import keying
 from in_blender.motion.pose import Pose
 from in_blender.motion.skeleton import Skeleton
@@ -121,16 +123,14 @@ class Sheet:
 
 
 def use_cycles(scene: bpy.types.Scene) -> None:
-    preferences = bpy.context.preferences.addons["cycles"].preferences
-    preferences.compute_device_type = "OPTIX"
-    preferences.get_devices()
-    for device in preferences.devices:
-        device.use = device.type == "OPTIX"
+    """On the device ROBOT_RENDER_DEVICE names (render_settings.DEVICES), OptiX unless it names another."""
+    device = render_settings.chosen_device(os.environ.get("ROBOT_RENDER_DEVICE", "OPTIX"))
+    if device != "CPU":
+        render_settings.use_gpu(device)
     scene.render.engine = "CYCLES"
-    scene.cycles.device = "GPU"
+    scene.cycles.device = "CPU" if device == "CPU" else "GPU"
     scene.cycles.samples = SAMPLES
-    scene.cycles.use_denoising = True
-    scene.cycles.denoiser = "OPTIX"
+    render_settings.set_denoiser(scene.cycles, device)
     scene.view_settings.view_transform = "Standard"
     scene.render.resolution_x, scene.render.resolution_percentage = SHEET_PIXELS, 100
     scene.render.image_settings.file_format = "PNG"

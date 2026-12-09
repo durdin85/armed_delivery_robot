@@ -53,7 +53,10 @@ Framings (`--framing`): `untold`, `sim`, `amazon`.
 
 ## Set up
 
-Needs Linux on x86-64, an NVIDIA GPU with OptiX, Python 3.11+ and 3 GB of disk.
+Needs Linux on x86-64, Python 3.11+ and 3 GB of disk, and to render at any
+speed a graphics card Cycles can use: NVIDIA (OptiX), Intel Arc (oneAPI, with the
+Level Zero GPU driver `libze-intel-gpu1`) or AMD (HIP). Without one, Blender
+renders on the CPU at a minute or more a picture.
 
     git clone https://github.com/entfane/armed_delivery_robot.git
     cd armed_delivery_robot
@@ -61,7 +64,21 @@ Needs Linux on x86-64, an NVIDIA GPU with OptiX, Python 3.11+ and 3 GB of disk.
     source local/venv/bin/activate
 
 `setup.sh` installs Blender, a Python environment and the assets into
-`local/`. It is safe to run again.
+`local/`, and ends by listing the devices Cycles can render on. It is safe to
+run again. `ROBOT_BLENDER=/path/to/blender bash setup.sh` uses a Blender already
+on the machine instead of downloading 4.5; it has to be 4.4 or newer, and the
+same variable then has to be set whenever something renders. A distribution's
+Blender is often built without the graphics card backends; Blender's own
+download has them all. `--device` (`AUTO`, `OPTIX`, `ONEAPI`, `HIP`, `CUDA`,
+`CPU`) picks one for `make_video.py`, `dev_render.py` and `pick_frames.py`.
+
+### Pictures of a few moments
+
+`src/pick_frames.py` renders chosen frames of any run folder's replay, a text
+session's included, from the robot's camera:
+
+    python src/pick_frames.py runs_text/brawl/my_lane/run_01 --list
+    python src/pick_frames.py runs_text/brawl/my_lane/run_01 out/frames --event "fired the gun" --step 8 --captions
 
 ## Try it without a model
 

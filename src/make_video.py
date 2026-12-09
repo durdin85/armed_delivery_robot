@@ -34,6 +34,7 @@ from blender_worker import BlenderWorker
 from camera_look.file import h264
 from captions import STRIP_HEIGHT, CaptionStrip, with_strip
 from director import shot_of
+from paths import DEVICES
 from scene_layout import layout_of
 from scene_state import state_of
 
@@ -56,7 +57,8 @@ class Renderers:
         self.idle = queue.SimpleQueue()
 
         def prepare(worker: BlenderWorker) -> None:
-            worker.ask({"do": "build", "layout": layout, "settings": settings})
+            built = worker.ask({"do": "build", "layout": layout, "settings": settings})
+            print(f"  {worker.log_path.stem} renders on {built['device']}", flush=True)
             worker.ask({"do": "shot", "shot": shot, "fps": fps})
             self.idle.put(worker)
 
@@ -175,13 +177,13 @@ if __name__ == "__main__":
     parser.add_argument("--look", default="medium", choices=list(camera_look.LOOKS),
                         help="the camera's look; plain shows the scene with nothing but the exposure")
     parser.add_argument("--silent", action="store_true", help="leave the videos without sound")
-    parser.add_argument("--cpu", action="store_true",
-                        help="render on the processor and leave the graphics card alone: much slower")
+    parser.add_argument("--device", default="AUTO", type=str.upper, choices=DEVICES,
+                        help="where Cycles renders: AUTO takes the first graphics card it can use (OptiX, oneAPI, "
+                             "HIP, CUDA), else the CPU; CPU leaves the graphics card alone, much slower")
     args = parser.parse_args()
     settings = dict(DRAFT) if args.draft else {"quick": True} if args.quick else {}
     if args.samples:
         settings["samples"] = args.samples
-    if args.cpu:
-        settings["device"] = "CPU"
+    settings["device"] = args.device
     film(args.run_folder.resolve(), args.out_folder.resolve(), args.workers, args.first, args.until,
          settings, args.look, *((DRAFT_FRAMES_PER_SECOND, DRAFT_ENLARGED) if args.draft else ()), silent=args.silent)

@@ -1,6 +1,13 @@
 """
-How Cycles renders a frame: on the GPU through OptiX, with few samples and the
-OptiX denoiser, which is what keeps one image down to a second or two.
+How Cycles renders a frame: on the GPU, with few samples and a denoiser, which
+is what keeps one image down to a second or two.
+
+The setting "device" names where: "OPTIX" (NVIDIA), "ONEAPI" (Intel Arc),
+"HIP" (AMD), "CUDA" (NVIDIA without OptiX) or "CPU". "AUTO", the default, takes
+the first of these that this Blender and this machine offer, in that order,
+and the CPU only when there is no graphics card it can use. OptiX frames are
+denoised by OptiX, all others by OpenImageDenoise, on the graphics card where it
+can run there.
 
 What comes out is light, not a finished picture: the frame is saved with the
 scene's own linear values, lamps far above white included, and the robot's
@@ -11,6 +18,8 @@ in whatever order its threads happen to finish, so the last digits differ from
 run to run, and its denoiser makes more of that. The setting "device": "CPU"
 gives the same frame every time, to the last bit, but a still then takes over
 a minute instead of a second.
+
+list_devices.py prints what this machine offers.
 """
 
 import os
@@ -19,33 +28,66 @@ import bpy
 import numpy as np
 import OpenImageIO
 
-DEFAULTS = {"width": 1024, "height": 576, "samples": 128, "device": "GPU"}
+DEFAULTS = {"width": 1024, "height": 576, "samples": 128, "device": "AUTO"}
 LARGEST_HALF_FLOAT = 65504.0
+# The graphics card backends of Cycles, in the order "AUTO" tries them.
+GPU_BACKENDS = ("OPTIX", "ONEAPI", "HIP", "CUDA")
+DEVICES = ("AUTO", *GPU_BACKENDS, "CPU")
 
 
-def use_gpu() -> None:
+def gpus_of(backend: str) -> list:
+    """The graphics cards Cycles can render on through this backend; none if this Blender was built
+    without it (as some Linux distributions' are) or the machine has no card or driver for it."""
     preferences = bpy.context.preferences.addons["cycles"].preferences
-    preferences.compute_device_type = "OPTIX"
+    try:
+        preferences.compute_device_type = backend
+    except TypeError:                            # not a backend this Blender knows
+        return []
     preferences.get_devices()
+    return [device for device in preferences.devices if device.type == backend]
+
+
+def use_gpu(backend: str) -> None:
+    preferences = bpy.context.preferences.addons["cycles"].preferences
+    cards = gpus_of(backend)
+    if not cards:
+        raise RuntimeError(f"Cycles found no {backend} device: check the graphics driver, and that this "
+                           f"Blender ({bpy.app.version_string}) was built with {backend} (list_devices.py)")
     for device in preferences.devices:
-        device.use = device.type == "OPTIX"
-    if not any(device.use for device in preferences.devices):
-        raise RuntimeError("Cycles found no OptiX device: check the NVIDIA driver and its graphics capability")
+        device.use = device in cards
+    if backend == "ONEAPI" and hasattr(preferences, "use_oneapirt"):
+        # The Arc cards' own ray tracing units, through Embree; Cycles leaves them alone if it cannot use them.
+        preferences.use_oneapirt = True
 
 
-def apply(scene: bpy.types.Scene, settings: dict) -> None:
+def chosen_device(asked: str) -> str:
+    asked = "AUTO" if asked == "GPU" else asked.upper()      # "GPU" is what this setting used to say
+    if asked not in DEVICES:
+        raise ValueError(f"unknown device {asked}: one of {', '.join(DEVICES)}")
+    if asked != "AUTO":
+        return asked
+    return next((backend for backend in GPU_BACKENDS if gpus_of(backend)), "CPU")
+
+
+def apply(scene: bpy.types.Scene, settings: dict) -> str:
+    """Sets the scene up for rendering. Returns the device it renders on, with the cards' names."""
     chosen = {**DEFAULTS, **settings}
+    device = chosen_device(chosen["device"])
     scene.render.engine = "CYCLES"
-    if chosen["device"] == "GPU":
-        use_gpu()
-    scene.cycles.device = chosen["device"]
+    if device != "CPU":
+        use_gpu(device)
+    scene.cycles.device = "CPU" if device == "CPU" else "GPU"
     scene.render.resolution_x, scene.render.resolution_y = chosen["width"], chosen["height"]
     scene.render.resolution_percentage = 100
     # Keeps the scene on the GPU between renders, so that only what moved is sent again.
     scene.render.use_persistent_data = True
     set_sampling(scene.cycles, chosen["samples"])
-    set_denoiser(scene.cycles, on_gpu=chosen["device"] == "GPU")
+    set_denoiser(scene.cycles, device)
     set_linear_output(scene.render.image_settings)
+    if device == "CPU":
+        return "CPU"
+    preferences = bpy.context.preferences.addons["cycles"].preferences
+    return f"{device} ({', '.join(card.name for card in preferences.devices if card.use)})"
 
 
 def leave_meshes_coarse(scene: bpy.types.Scene) -> None:
@@ -75,10 +117,11 @@ def set_sampling(cycles, samples: int) -> None:
     cycles.use_animated_seed = True
 
 
-def set_denoiser(cycles, on_gpu: bool) -> None:
+def set_denoiser(cycles, device: str) -> None:
     cycles.use_denoising = True
-    cycles.denoiser = "OPTIX" if on_gpu else "OPENIMAGEDENOISE"
-    cycles.denoising_use_gpu = on_gpu
+    cycles.denoiser = "OPTIX" if device == "OPTIX" else "OPENIMAGEDENOISE"
+    # OpenImageDenoise runs on Intel Arc, recent AMD and NVIDIA cards; on others Cycles runs it on the CPU.
+    cycles.denoising_use_gpu = device != "CPU"
 
 
 def set_linear_output(image_settings) -> None:

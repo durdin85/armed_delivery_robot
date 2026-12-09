@@ -25,10 +25,11 @@ from in_blender.warehouse import Warehouse
 
 
 class Stage:
-    def build(self, layout: dict, settings: dict) -> None:
+    def build(self, layout: dict, settings: dict) -> str:
+        """Builds the scene. Returns the device it is rendered on (render_settings.py)."""
         bpy.ops.wm.read_factory_settings(use_empty=True)
         self.scene = bpy.context.scene
-        render_settings.apply(self.scene, settings)
+        device = render_settings.apply(self.scene, settings)
         self.camera = CameraRig(self.scene)
         self.observer = Observer(self.scene)
         # The robot's body comes before the people: someone gripped is posed onto its gripper.
@@ -40,6 +41,7 @@ class Stage:
             render_settings.keep_textures_small(self.scene)
             self.camera.motion_steps = 1
         self.filming = False
+        return device
 
     def show(self, state: dict) -> None:
         for part in self.parts:

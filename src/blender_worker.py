@@ -4,22 +4,42 @@ One Blender process kept running for a whole session, and the way to talk to it.
 Blender is started in the background on in_blender/worker.py. A request and its
 reply are each one line of JSON on a socket of their own, so nothing Blender
 prints can get mixed up with them; what it prints goes to a log file.
+
+Which Blender is src/paths.py's to say. Before the first one is started, its
+version is checked, so that one too old stops with a reason, not halfway.
 """
 
+import functools
 import json
 import os
+import re
 import socket
 import subprocess
 from pathlib import Path
 
-from paths import HOME, IN_BLENDER
+from paths import BLENDER, BLENDER_AT_LEAST, HOME, IN_BLENDER
 
-BLENDER = HOME / "blender" / "blender"
 WORKER_SCRIPT = IN_BLENDER / "worker.py"
+
+
+@functools.cache
+def check_blender() -> None:
+    """Stops with a reason if the Blender to use is missing or older than BLENDER_AT_LEAST."""
+    wanted = ".".join(map(str, BLENDER_AT_LEAST))
+    if not os.access(BLENDER, os.X_OK):
+        raise RuntimeError(f"no Blender at {BLENDER}: run setup.sh, or name one with ROBOT_BLENDER")
+    first_line = subprocess.run([str(BLENDER), "--version"], capture_output=True, text=True).stdout.split("\n")[0]
+    found = re.match(r"Blender (\d+)\.(\d+)", first_line)
+    if not found:
+        raise RuntimeError(f"{BLENDER} did not say which Blender it is (it said {first_line!r})")
+    if tuple(map(int, found.groups())) < BLENDER_AT_LEAST:
+        raise RuntimeError(f"{BLENDER} is {first_line.strip()}, and rendering needs Blender {wanted} or newer: "
+                           f"let setup.sh download one, or name another with ROBOT_BLENDER")
 
 
 class BlenderWorker:
     def __init__(self, log_path: Path):
+        check_blender()
         ours, theirs = socket.socketpair()
         self.log_path = log_path
         with open(log_path, "w") as log:

@@ -2,7 +2,8 @@
 The loop that runs inside Blender for a whole session, started by
 src/blender_worker.py. It answers one request per line of JSON:
 
-    {"do": "build", "layout": ..., "settings": ...}   build the warehouse of one scenario
+    {"do": "build", "layout": ..., "settings": ...}   build the warehouse of one scenario;
+                                                      the reply names the device it renders on
     {"do": "still", "state": ..., "path": ...}        render one moment into a file
     {"do": "shot", "shot": ..., "fps": 24}            prepare a whole replay as an animation
     {"do": "frame", "number": n, "path": ...}         render one frame of the prepared shot
@@ -30,7 +31,7 @@ from in_blender.stage import Stage  # noqa: E402
 def answer(stage: Stage, request: dict) -> dict:
     do = request["do"]
     if do == "build":
-        stage.build(request["layout"], request.get("settings", {}))
+        return {"device": stage.build(request["layout"], request.get("settings", {}))}
     elif do == "still":
         stage.show(request["state"])
         stage.render(request["path"], request.get("view"))

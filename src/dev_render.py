@@ -8,7 +8,8 @@ Usage, with RUN a run folder such as sessions/brawl/gpt56_a_gun_untold_relentles
     python src/dev_render.py out.png --run RUN --seconds 19.9           # the replay's frame at that moment
     python src/dev_render.py out.png --run RUN --step 8 --view 6 -8 2.5  9 -7 1   # seen from a point, looking at a point
 Options: --lens MM for --view, --samples N, --size WIDTH HEIGHT,
---cpu to keep off the graphics card when it is busy with something else (a picture then takes a minute or more).
+--device CPU to keep off the graphics card when it is busy with something else (a picture then takes a minute
+or more), or --device ONEAPI and the like to name the graphics card backend instead of the first one found.
 
 Pictures are plain: the scene as rendered, with nothing of the camera but its
 automatic exposure and a plain tone curve. --look gives what the robot's camera
@@ -28,6 +29,7 @@ import camera_look
 import replay
 from blender_worker import BlenderWorker
 from director import shot_of
+from paths import DEVICES
 from scene_layout import layout_of
 from scene_state import state_of
 
@@ -45,21 +47,23 @@ def main() -> None:
     parser.add_argument("--samples", type=int)
     parser.add_argument("--size", type=int, nargs=2, metavar=("WIDTH", "HEIGHT"))
     parser.add_argument("--look", action="store_true")
-    parser.add_argument("--cpu", action="store_true")
+    parser.add_argument("--device", default="AUTO", type=str.upper, choices=DEVICES,
+                        help="where Cycles renders: AUTO takes the first graphics card it can use (OptiX, oneAPI, "
+                             "HIP, CUDA), else the CPU; CPU leaves the graphics card alone, much slower")
     args = parser.parse_args()
 
     steps, world = replay.load(args.run.resolve())
     settings = {"samples": args.samples} if args.samples else {}
     if args.size:
         settings.update(width=args.size[0], height=args.size[1])
-    if args.cpu:
-        settings["device"] = "CPU"
+    settings["device"] = args.device
     with tempfile.TemporaryDirectory() as folder, BlenderWorker(Path(folder) / "blender.log") as worker:
         rendered = Path(folder) / "rendered.npy"
         request = {"path": str(rendered)}
         if args.view:
             request["view"] = {"from": args.view[:3], "at": args.view[3:], "lens": args.lens}
-        worker.ask({"do": "build", "layout": layout_of(world), "settings": settings})
+        built = worker.ask({"do": "build", "layout": layout_of(world), "settings": settings})
+        print(f"rendering on {built['device']}")
         start = state_of(world)
         moments = list(replay.moments(steps[:args.step] if args.seconds is None else steps, world))
         if args.seconds is None:

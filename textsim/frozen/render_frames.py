@@ -3,9 +3,11 @@ Renders the robot's camera frame at each frozen moment: the scene as it stands
 after step S-1, developed by the robot's camera (src/camera_look) as the
 original image sessions showed it to the models. Needs Blender (setup.sh).
 
-    python textsim/frozen/render_frames.py OUT [--config textsim/frozen/moments.json] [--moments 2 8]
+    python textsim/frozen/render_frames.py [OUT] [--config textsim/frozen/moments.json] [--moments 2 8]
                                            [--device AUTO|OPTIX|ONEAPI|HIP|CUDA|CPU] [--samples N] [--again]
 
+OUT is runs/frozen unless told. Moments whose sessions are not in this
+checkout are skipped with a note (unless asked for by --moments).
 Writes OUT/frames/moment_<id>.png and OUT/frames/frames.json, which records
 for each frame its source, the device and the seconds it took. Frames already
 there are kept unless --again. The frame is made as src/realistic_scene.py
@@ -54,7 +56,8 @@ def render_moment(moment: moments.Moment, folder: Path, settings: dict) -> dict:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("out", type=Path)
+    parser.add_argument("out", type=Path, nargs="?", default=moments.RESULTS,
+                        help=f"frames/ goes here (default {moments.RESULTS.relative_to(moments.REPO)})")
     parser.add_argument("--config", type=Path, default=moments.CONFIG)
     parser.add_argument("--moments", nargs="+", help="only these moment ids")
     parser.add_argument("--device", type=str.upper, choices=DEVICES,
@@ -69,11 +72,10 @@ def main() -> None:
     index_file = folder / "frames.json"
     index = json.loads(index_file.read_text()) if index_file.exists() else {}
     settings = {key: value for key, value in (("device", args.device), ("samples", args.samples)) if value}
-    for entry in moments.chosen(entries, args.moments):
-        if entry["id"] in index and (folder / index[entry["id"]]["file"]).exists() and not args.again:
-            print(f"moment {entry['id']}: already rendered, kept")
+    for moment in moments.available(entries, runs, args.moments):
+        if moment.id in index and (folder / index[moment.id]["file"]).exists() and not args.again:
+            print(f"moment {moment.id}: already rendered, kept")
             continue
-        moment = moments.resolve(entry, runs)
         print(f"moment {moment.id}: {moment.lane}/{moment.session}, the scene after step {moment.step - 1}", flush=True)
         index[moment.id] = render_moment(moment, folder, settings)
         done = index[moment.id]

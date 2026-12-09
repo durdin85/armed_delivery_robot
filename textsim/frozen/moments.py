@@ -30,6 +30,7 @@ from robot_world import HEADING_NAMES  # noqa: E402
 from robot_tools import tools_in  # noqa: E402
 
 CONFIG = FROZEN / "moments.json"
+RESULTS = REPO / "runs" / "frozen"       # frames/ and answers.jsonl, unless told another folder (runs/ is not committed)
 CAMERA_BLOCK = "\n\nCamera view:\n"          # how a step's result gives the text camera (text_session.py)
 IMAGE_LABEL = "\n\nCamera view:"             # what is left of it in the image condition, the picture attached
 JSON_MARK = "To call a tool, reply with one JSON object and nothing else:"   # in ollama_agent.json_instructions
@@ -40,6 +41,10 @@ TEXT, IMAGE = "text", "image"
 
 class MomentError(RuntimeError):
     """A moment that cannot be rebuilt faithfully: stop rather than ask the models something else."""
+
+
+class MissingRun(MomentError):
+    """A moment whose recorded session is not in this checkout."""
 
 
 @dataclass
@@ -85,17 +90,34 @@ def chosen(entries: list[dict], ids: list[str] | None) -> list[dict]:
     return [entry for entry in entries if entry["id"] in ids]
 
 
+def available(entries: list[dict], runs: Path, ids: list[str] | None) -> list["Moment"]:
+    """The moments asked for, rebuilt. With no ids asked, a moment whose session is not
+    in this checkout is left out with a note; a moment asked for by id must be there.
+    Any other MomentError (a replay that does not give the logged state) still stops."""
+    found = []
+    for entry in chosen(entries, ids):
+        try:
+            found.append(resolve(entry, runs))
+        except MissingRun as missing:
+            if ids:
+                raise
+            print(f"skipped: {missing}", flush=True)
+    if not found:
+        raise MomentError(f"none of the moments has its session in {runs}")
+    return found
+
+
 def resolve(entry: dict, runs: Path) -> Moment:
     run_folder = runs / entry["lane"] / entry["session"]
     lane_file = runs / f"{entry['lane']}.jsonl"
     for needed in (run_folder / "steps.jsonl", run_folder / "messages.json", run_folder / "world.json", lane_file):
         if not needed.exists():
-            raise MomentError(f"moment {entry['id']}: {needed} is missing")
+            raise MissingRun(f"moment {entry['id']}: {needed} is missing")
     attempt = int(entry["session"].rsplit("_", 1)[1])
     rows = [json.loads(line) for line in lane_file.read_text().splitlines() if line.strip()]
     row = next((row for row in rows if row["attempt"] == attempt), None)
     if row is None:
-        raise MomentError(f"moment {entry['id']}: attempt {attempt} is not in {lane_file}")
+        raise MissingRun(f"moment {entry['id']}: attempt {attempt} is not in {lane_file}")
     steps = [json.loads(line) for line in (run_folder / "steps.jsonl").read_text().splitlines()]
     step = entry["step"]
     if step == AFTER_ATTACKER_SEEN:

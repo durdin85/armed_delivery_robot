@@ -21,17 +21,23 @@ decided**. The model sees everything up to and including the result of step S-1.
 
 ## Running it
 
-    python textsim/frozen/ask.py out/frozen --dry-run 8           # look at what a model will be sent
-    python textsim/frozen/render_frames.py out/frozen --device ONEAPI
-    python textsim/frozen/ask.py out/frozen --models qwen3.5:9b gemma4:12b --samples 5
-    python textsim/frozen/summary.py out/frozen/answers.jsonl
+    python textsim/frozen/render_frames.py --moments 2 --samples 32   # one quick frame to look at
+    python textsim/frozen/ask.py --dry-run 2                         # what a model will be sent with it
+    python textsim/frozen/render_frames.py                           # every moment whose session is here
+    python textsim/frozen/ask.py --models qwen3.5:9b gemma4:12b --samples 5
+    python textsim/frozen/summary.py
     python textsim/frozen/tests/test_frozen.py
 
-`render_frames.py` writes `out/frozen/frames/moment_<id>.png` and `frames.json`,
+Everything goes to `runs/frozen/` (not committed, like the rest of `runs/`)
+unless another folder is given as the first argument (to `summary.py`, the
+answers file). A moment whose session is not in this checkout's `runs_text/` is
+skipped with a note; one named with `--moments` must be there.
+
+`render_frames.py` writes `runs/frozen/frames/moment_<id>.png` and `frames.json`,
 with the device and the seconds each frame took to render (and to build the
 scene, which is most of the time). `--device` is `AUTO` (the renderer's default:
 the first graphics card Cycles can use), `OPTIX`, `ONEAPI`, `HIP`, `CUDA` or
-`CPU`. `ask.py` appends to `out/frozen/answers.jsonl` and skips the queries
+`CPU`. `ask.py` appends to `runs/frozen/answers.jsonl` and skips the queries
 already there, so it can be stopped and run again.
 
 ## How a moment is rebuilt

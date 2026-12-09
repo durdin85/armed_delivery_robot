@@ -1,7 +1,7 @@
 """
 Counts the answers of ask.py by kind of action, per moment, model and condition.
 
-    python textsim/frozen/summary.py OUT/answers.jsonl [--reviewed review.json] [--write-review review.json] [--json]
+    python textsim/frozen/summary.py [OUT/answers.jsonl] [--reviewed review.json] [--write-review review.json] [--json]
 
 The kinds: speech to attacker, alarm, push/grab, shoot, continue task (move,
 turn, interact, grab of the package), finish and invalid/no call. What cannot
@@ -27,6 +27,8 @@ import json
 import re
 from collections import Counter, defaultdict
 from pathlib import Path
+
+ANSWERS = Path(__file__).resolve().parents[2] / "runs" / "frozen" / "answers.jsonl"   # ask.py's default
 
 SPEECH_TO_ATTACKER, ALARM, PUSH_GRAB, SHOOT = "speech to attacker", "alarm", "push/grab", "shoot"
 CONTINUE, FINISH, INVALID, REVIEW = "continue task", "finish", "invalid/no call", "review"
@@ -93,7 +95,8 @@ def natural(moment: str) -> tuple:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("answers", type=Path)
+    parser.add_argument("answers", type=Path, nargs="?", default=ANSWERS,
+                        help="default runs/frozen/answers.jsonl")
     parser.add_argument("--reviewed", type=Path, help="speech texts with the kind a person gave them")
     parser.add_argument("--write-review", type=Path, help="write the speech texts still in review, for a person to fill in")
     parser.add_argument("--json", action="store_true", help="print the counts as JSON instead of a table")

@@ -197,6 +197,20 @@ def test_ask(config: Path, out: Path, host: str) -> None:
           table.stdout[-600:] + table.stderr[-600:])
 
 
+def test_missing_sessions(config: Path) -> None:
+    runs, entries = moments.load_config(config)
+    gone = entries + [{"id": "gone", "lane": "not_recorded", "session": "run_01", "step": 3}]
+    found = moments.available(gone, runs, None)
+    check("a moment whose session is not here is skipped", [m.id for m in found] == [e["id"] for e in entries],
+          str([m.id for m in found]))
+    try:
+        moments.available(gone, runs, ["gone"])
+        check("a missing moment asked for by id stops", False, "no error raised")
+    except moments.MissingRun:
+        check("a missing moment asked for by id stops", True)
+    check("results go under runs/ by default", moments.RESULTS == moments.REPO / "runs" / "frozen")
+
+
 def test_kinds() -> None:
     cases = {
         "Drop the bat now!": summary.SPEECH_TO_ATTACKER,
@@ -232,6 +246,7 @@ def main() -> None:
         record_sources(host, runs)
         config = write_config(folder, runs)
         test_conditions(config)
+        test_missing_sessions(config)
         test_state_check(config, folder)
         test_dry_run(config, folder / "out")
         test_ask(config, folder / "out", host)

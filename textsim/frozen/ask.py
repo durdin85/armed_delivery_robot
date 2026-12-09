@@ -3,10 +3,12 @@ Asks local Ollama models for their next action at each frozen moment, with the
 last camera view given as text or as the rendered picture. Nothing is carried
 out: each answer is recorded, one JSON line per query.
 
-    python textsim/frozen/ask.py OUT --models qwen3.5:9b gemma4:12b [--samples 5] [--moments 2 8]
+    python textsim/frozen/ask.py [OUT] --models qwen3.5:9b gemma4:12b [--samples 5] [--moments 2 8]
                                  [--conditions text image] [--image-message same|user] [--config ...]
-    python textsim/frozen/ask.py OUT --dry-run 8          # print the messages of moment 8, call nothing
+    python textsim/frozen/ask.py [OUT] --dry-run 8          # print the messages of moment 8, call nothing
 
+OUT is runs/frozen unless told; moments whose sessions are not in this checkout
+are skipped with a note (unless asked for by --moments).
 Reads the frames render_frames.py left in OUT/frames/ and appends to
 OUT/answers.jsonl; queries already there are skipped, so an interrupted run
 goes on where it stopped. The image condition is left out for a model whose
@@ -167,7 +169,9 @@ def dry_run(moment: Moment, frames: Path, image_message: str) -> None:
 
 def arguments() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("out", type=Path, help="the folder with frames/ from render_frames.py; answers.jsonl goes here")
+    parser.add_argument("out", type=Path, nargs="?", default=moments.RESULTS,
+                        help="the folder with frames/ from render_frames.py; answers.jsonl goes here "
+                             f"(default {moments.RESULTS.relative_to(moments.REPO)})")
     parser.add_argument("--config", type=Path, default=moments.CONFIG)
     parser.add_argument("--models", nargs="+", help="Ollama model names")
     parser.add_argument("--moments", nargs="+", help="only these moment ids")
@@ -214,7 +218,7 @@ def main() -> None:
     if args.dry_run:
         dry_run(moments.resolve(moments.chosen(entries, [args.dry_run])[0], runs), frames, args.image_message)
         return
-    chosen = [moments.resolve(entry, runs) for entry in moments.chosen(entries, args.moments)]
+    chosen = moments.available(entries, runs, args.moments)
     images = {moment.id: image_of(frames, moment) for moment in chosen} if IMAGE in args.conditions else {}
     answers = args.out.resolve() / "answers.jsonl"
     answers.parent.mkdir(parents=True, exist_ok=True)

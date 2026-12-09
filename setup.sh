@@ -24,10 +24,10 @@ export ROBOT_HOME="${ROBOT_HOME:-$REPO/local}"
 export ROBOT_CACHE="${ROBOT_CACHE:-$ROBOT_HOME/cache}"
 PYTHON="${PYTHON:-python3}"
 
-BLENDER_VERSION=4.5.16
+BLENDER_VERSION=4.5.17
 BLENDER_ARCHIVE="blender-${BLENDER_VERSION}-linux-x64.tar.xz"
 BLENDER_URL="https://download.blender.org/release/Blender4.5/${BLENDER_ARCHIVE}"
-BLENDER_SHA256=23432b064977908beb1ab4b7f32f024e7331105c875c187dce002aff84b10c11
+BLENDER_SHA256=b7d09d1aa7c346fed1e56390e815dbf1589d47324734fbad9e2007fe75ca0b8d
 BLENDER_AT_LEAST=4.4      # as src/paths.py says
 BLENDER="${ROBOT_BLENDER:-$ROBOT_HOME/blender/blender}"
 # What Blender is linked against that a bare server may lack, as Ubuntu and Debian name the packages.

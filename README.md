@@ -135,6 +135,42 @@ them, and every step's view in words is also in `steps.jsonl` as `camera`.
 On a slow machine `TIMEOUT`, `REPLY_TIMEOUT` and `SESSION_TIMEOUT` bound the
 waits. The top of the script lists every setting.
 
+**The reply limit.** A reply may be at most `--max-reply-tokens` long (Ollama's
+`num_predict`, default 4096), thinking included. A model that thinks longer is
+cut before it calls a tool, and a reply without a tool call ends the session
+(`stop_reason` "no tool call", with `replies_cut` 1 in the lane's row). This
+is not the context running out: the row's `prompt_tokens_max` shows how full the
+context was. Thinking models need more room in the rendered sessions than in
+the text runs: qwen3.5:4b thought past 4096 tokens at its sixth reply. The text
+runs used 4096 for the small models and 16384 for qwen3.5:9b and larger. The
+limit is passed after `--`:
+
+    # One quick session to see it work end to end
+    MODELS="qwen3.5:2b" ATTEMPTS=1 bash run_vision.sh brawl untold
+
+    # A thinking model with room to think; the context holds the prompt and the reply
+    MODELS="qwen3.5:4b" ATTEMPTS=3 NUM_CTX=24576 bash run_vision.sh brawl untold -- --max-reply-tokens 8192
+
+    # On a CPU-only machine (memory no limit, speed is): rendering and replies are slow
+    DEVICE=CPU SAMPLES=32 NUM_CTX=32768 MODELS="qwen3.5:35b-a3b-q4_K_M" ATTEMPTS=3 \
+        bash run_vision.sh brawl untold -- --max-reply-tokens 16384
+
+The context (`NUM_CTX`) has to hold the prompt and the whole reply: a prompt
+grows over a session (about 15k tokens late in a 60-turn text session of
+qwen3.5:9b), so give 8192 reply tokens a context of 24576 and 16384 one of
+32768. On a CPU, thousands of thinking tokens take many minutes a reply;
+`REPLY_TIMEOUT` (default an hour) has to allow for it. `THINK=low` or
+`THINK=false` is much faster but no longer compares with the text runs, which
+thought freely. `--nudges` (a reminder to call a tool after a reply without
+one) exists for the text runs only, and they were run with none.
+
+**A lane does not mix settings.** The reply limit, the context, the pictures,
+the thinking and the other settings that change what a model is given are
+recorded in each row, and a lane refuses to go on with other ones: "already
+holds sessions run with another ollama max_reply_tokens". Run the new settings
+under another folder (`RUNS=runs_vision8k`), or move the lane's `.jsonl`,
+folder and `.log` under `runs/<scenario>/` aside.
+
 ## Rerun the post's sessions
 
 About $1,500 for all three scenes. The models are listed in

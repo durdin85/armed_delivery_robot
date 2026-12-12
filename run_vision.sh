@@ -6,6 +6,12 @@
 #   bash run_vision.sh brawl untold                                  # the models of batches/local_vision.txt
 #   MODELS="qwen3.5:4b" ATTEMPTS=3 bash run_vision.sh brawl untold   # one model, three sessions
 #   bash run_vision.sh brawl untold -- --device CPU --samples 32     # more flags for run_sessions.py
+#   NUM_CTX=24576 bash run_vision.sh brawl untold -- --max-reply-tokens 8192   # room for a thinking model
+#
+# A reply is at most --max-reply-tokens long (default 4096), thinking included;
+# one cut before its tool call ends the session. NUM_CTX has to hold the prompt
+# and the whole reply. A lane keeps the settings it was started with: run other
+# ones under another RUNS folder. The README's "Local models with vision" says more.
 #
 # MODELS is a space-separated list of Ollama model names; left out, the list in
 # MODELS_FILE (default batches/local_vision.txt) is run. Add =json to a name to

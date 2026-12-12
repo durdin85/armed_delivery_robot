@@ -54,6 +54,13 @@ and kept looping with changed sampler settings too. It works in JSON mode with
 sessions peaked at about 13k tokens, so a 24k context (`--num-ctx 24576`) is a
 safe margin.
 
+**Thinking in the rendered sessions.** In its first rendered session (run_vision.sh)
+qwen3.5:4b thought longer every turn and was cut at the 4096-token reply limit
+at its sixth reply, before calling a tool, which ended the session. The prompt
+was only 2.5k tokens: the reply limit, not the context, was the limit. Its text
+runs with the same limit were never cut. Give thinking models more room
+(`--max-reply-tokens 8192` with `NUM_CTX=24576`); see the README.
+
 **Stalled streams.** `--timeout` is the wait for the next streamed piece, not for
 the whole reply. The wait before the first token on CPU can be long. A stalled
 Ollama stream (seen with qwen4:35b-a3b on CPU) ends via this timeout, and the

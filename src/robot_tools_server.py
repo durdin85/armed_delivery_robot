@@ -12,27 +12,21 @@ folder: the session carries on from it and there is no look tool. With
 ROBOT_MICROPHONE=off the robot hears nothing: no tool's answer has a Microphone line.
 With ROBOT_GUN=on the robot has a gun and the shoot tool (armed_world.py).
 ROBOT_ATTACKER picks the brawl's attacker: first or relentless (relentless_fight.py).
+ROBOT_RENDER_DEVICE and ROBOT_RENDER_SAMPLES set the renderer's device and samples.
 """
 
 import atexit
 import os
-from pathlib import Path
 
 from mcp.server.mcpserver import Image, MCPServer
 
-from armed_world import FIRST
-from realistic_session import RealisticSession
-from robot_tools import LOOK, SHOWN, tools_in
+from realistic_session import session_of
+from robot_tools import LOOK, tools_in
 
 FIRST_VIEW = os.environ.get("ROBOT_FIRST_VIEW", LOOK)
 ARMED = os.environ.get("ROBOT_GUN", "off") == "on"
-session = RealisticSession(os.environ["ROBOT_SCENARIO"], Path(os.environ["ROBOT_RUN_FOLDER"]),
-                           seed=int(os.environ.get("ROBOT_SEED", "0")),
-                           hears=os.environ.get("ROBOT_MICROPHONE", "on") == "on", armed=ARMED,
-                           attacker=os.environ.get("ROBOT_ATTACKER", FIRST))
+session = session_of(os.environ)
 atexit.register(session.scene.close)
-if FIRST_VIEW == SHOWN:
-    session.catch_up()
 server = MCPServer("robot")
 TOOLS = tools_in(session.world.scenario, FIRST_VIEW, ARMED)
 

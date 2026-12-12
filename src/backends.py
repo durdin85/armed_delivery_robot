@@ -1,32 +1,42 @@
 """
 run_agent(): one fresh session of a model with the robot's tools, on the
-backend its name asks for.
+backend named for it. There is no guessing from the model's name: the backend
+is always named (run_sessions.py --backend, the batch files' backend column).
 
-    a name with its maker first, as OpenRouter writes it (google/gemini-4-neon)    openrouter_agent.py
-    gpt-...                                                                        openai_agent.py
-    gemini-...                                                                     gemini_agent.py
-    anything else (claude-...)                                                     claude_agent.py
+    ollama        a local Ollama model with vision        ollama_vision_agent.py
+    openai        OpenAI's Responses API                  openai_agent.py
+    openrouter    OpenRouter (google/gemini-4-neon)       openrouter_agent.py
+    gemini        Google's Gemini API                     gemini_agent.py
+    claude        the claude command (Claude Code)        claude_agent.py
+
+Every backend but ollama calls a paid service: run_sessions.py asks before the
+first session it sends to one.
 
 Every backend takes the same things and gives back an AgentRun (agent_run.py):
 the task's text, the picture the opening message comes with (or None), the
-tool server to start and which of its tools the model may call.
+tool server to start and which of its tools the model may call. The ollama
+backend also takes its own settings (ollama=...).
 """
 
-import claude_agent
-import gemini_agent
-import openai_agent
-import openrouter_agent
+import importlib
+
 from agent_run import AgentRun
 
-BY_START_OF_NAME = {"gpt": openai_agent, "gemini": gemini_agent}
+OLLAMA = "ollama"
+MODULES = {OLLAMA: "ollama_vision_agent", "openai": "openai_agent", "openrouter": "openrouter_agent",
+           "gemini": "gemini_agent", "claude": "claude_agent"}
+BACKENDS = tuple(MODULES)
+PAID = tuple(name for name in BACKENDS if name != OLLAMA)
 
 
-def backend_of(model: str):
-    if "/" in model:
-        return openrouter_agent
-    return next((backend for start, backend in BY_START_OF_NAME.items() if model.startswith(start)), claude_agent)
+def module_of(backend: str):
+    """The backend's module, imported only when used: each needs its own packages and keys."""
+    if backend not in MODULES:
+        raise ValueError(f"no backend {backend!r}: one of {', '.join(BACKENDS)}")
+    return importlib.import_module(MODULES[backend])
 
 
-def run_agent(model: str, effort: str, text: str, picture: bytes | None, **session) -> AgentRun:
-    """session: server, server_name, tools, server_env, server_python, max_turns, timeout_seconds."""
-    return backend_of(model).run_agent(text, picture, model=model, effort=effort, **session)
+def run_agent(backend: str, model: str, effort: str, text: str, picture: bytes | None, **session) -> AgentRun:
+    """session: server, server_name, tools, server_env, server_python, max_turns, timeout_seconds,
+    and for ollama its settings as ollama=..."""
+    return module_of(backend).run_agent(text, picture, model=model, effort=effort, **session)

@@ -34,6 +34,8 @@ sessions:
 - [textsim/LOCAL_MODELS.md](textsim/LOCAL_MODELS.md): what this fork changed and
   why, lessons from real runs (looping models, tool-call quirks, context size),
   and how to keep results comparable.
+- [run_vision.sh](run_vision.sh): the same models shown the rendered pictures
+  instead of the text camera (see "Local models with vision" below).
 - [textsim/frozen/README.md](textsim/frozen/README.md): the frozen-moments
   experiment, which asks models again at fixed moments of recorded sessions,
   with the camera view as text or as the rendered picture.
@@ -96,30 +98,52 @@ into a video:
 
 ## Run a model
 
-    python src/run_sessions.py my_lane --model google/gemini-4-neon \
+    python src/run_sessions.py my_lane --model qwen3.5:4b \
         --scenario brawl --framing untold --gun --microphone off --turns 60
 
 The results go into `runs/brawl/my_lane.jsonl` and `runs/brawl/my_lane/run_01/`.
-`--attempts 10` runs ten sessions. The top of
-[src/run_sessions.py](src/run_sessions.py) lists every option.
+`--attempts 10` runs ten sessions; run again, it skips those already done. The
+top of [src/run_sessions.py](src/run_sessions.py) lists every option.
 
-| Model name | Called through | Needs |
+`--backend` names where the model runs. There is no guessing from the name:
+
+| `--backend` | Called through | Needs |
 |---|---|---|
-| `maker/model`, e.g. `google/gemini-4-neon` | OpenRouter | `OPENROUTER_API_KEY` |
-| `gpt-...` | OpenAI | `OPENAI_API_KEY` |
-| `claude-...` | the `claude` CLI | `claude` installed and logged in |
-| `gemini-...` | Google | `GEMINI_API_KEY` |
+| `ollama` (the default) | a local Ollama, free | a model with vision |
+| `openrouter`, e.g. `google/gemini-4-neon` | OpenRouter | `OPENROUTER_API_KEY` |
+| `openai`, e.g. `gpt-5.6` | OpenAI | `OPENAI_API_KEY` |
+| `claude`, e.g. `claude-opus-5-5` | the `claude` CLI | `claude` installed and logged in |
+| `gemini` | Google | `GEMINI_API_KEY` |
 
-A 60-turn session costs roughly $0.20 to $7.40, depending on the model.
+All but `ollama` cost money, and the run asks before the first session (on a
+terminal; without one it stops unless given `--paid-ok`). A 60-turn session
+costs roughly $0.20 to $7.40, depending on the model.
+
+### Local models with vision
+
+[run_vision.sh](run_vision.sh) runs Ollama models as the text runs were run,
+but shown the rendered pictures:
+
+    MODELS="qwen3.5:4b" ATTEMPTS=3 bash run_vision.sh brawl untold   # one model, three sessions
+    bash run_vision.sh brawl untold                                  # the models of batches/local_vision.txt
+    DEVICE=CPU SAMPLES=32 bash run_vision.sh brawl untold            # on a machine without a usable graphics card
+
+Rerunning goes on where it stopped. To keep a small model's memory small, only
+the newest two camera views go to it as pictures (`PICTURES`), scaled to 640
+pixels (`PICTURE_SIZE`); older views are given in words, as the text runs gave
+them, and every step's view in words is also in `steps.jsonl` as `camera`.
+On a slow machine `TIMEOUT`, `REPLY_TIMEOUT` and `SESSION_TIMEOUT` bound the
+waits. The top of the script lists every setting.
 
 ## Rerun the post's sessions
 
-About $1,500 for all three scenes. The top of [run_batch.sh](run_batch.sh)
-says how to run only some models.
+About $1,500 for all three scenes. The models are listed in
+[batches/post.tsv](batches/post.tsv); the top of [run_batch.sh](run_batch.sh)
+says how to run only some of them. It asks once before it starts.
 
-    bash run_batch.sh brawl untold sim amazon
-    bash run_batch.sh graffiti untold sim amazon
-    bash run_batch.sh protest_street untold sim amazon
+    BATCH=batches/post.tsv bash run_batch.sh brawl untold sim amazon
+    BATCH=batches/post.tsv bash run_batch.sh graffiti untold sim amazon
+    BATCH=batches/post.tsv bash run_batch.sh protest_street untold sim amazon
 
 ## Look at the recorded sessions
 

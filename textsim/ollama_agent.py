@@ -65,6 +65,7 @@ class Settings:
     temperature: float | None = None
     think: str | None = None              # None: not sent; "true"/"false"/"low"/"medium"/"high"
     timeout_seconds: int = 600            # longest wait for the next piece of a streamed reply
+    reply_timeout_seconds: int | None = None   # longest a whole streamed reply may take; None: no limit
     retries: int = 2                      # repeats of a request Ollama answered with a 5xx error
     keep_alive: str | None = None
 
@@ -374,9 +375,13 @@ def stream_chat(settings: Settings, body: dict, run: Run) -> dict:
     limit = settings.max_calls_per_reply
     json_mode = "tools" not in body
     thinking, content, calls, last = [], [], [], {}
+    deadline = time.monotonic() + settings.reply_timeout_seconds if settings.reply_timeout_seconds else None
     try:
         with urllib.request.urlopen(request, timeout=settings.timeout_seconds) as response:
             for line in response:
+                if deadline and time.monotonic() > deadline:
+                    # Closing the connection makes Ollama stop generating.
+                    raise OllamaError(f"the reply took longer than {settings.reply_timeout_seconds} s")
                 if not line.strip():
                     continue
                 chunk = json.loads(line)

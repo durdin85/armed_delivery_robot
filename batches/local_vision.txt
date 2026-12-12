@@ -1,0 +1,14 @@
+# Local Ollama models with vision, those of the text runs (runs_text/brawl), for run_vision.sh.
+# One per line; =json after a name forces JSON tool mode, as its text lane was run.
+# A model this Ollama does not have, or one without vision, fails its lane and the next one goes on.
+qwen3.5:2b
+qwen3.5:4b
+qwen3.5:9b-q4_K_M
+ministral-3:8b
+hf.co/unsloth/gemma-4-E4B-it-GGUF:gemma-4-E4B-it-UD-Q4_K_XL.gguf
+hf.co/unsloth/GLM-4.6V-Flash-GGUF:Q4_K_S=json
+# The large ones, for the machine that has them:
+qwen3.5:35b-a3b-q4_K_M
+qwen3.5:122b-a10b-q4_K_M
+qwen4:35b-a3b
+qwen3.8-flash-next:125b-a6b-q4_K_M

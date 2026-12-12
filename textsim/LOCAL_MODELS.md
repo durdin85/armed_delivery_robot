@@ -27,6 +27,7 @@ repo's own; only the camera and the model loop are new.
 | `probe.py` | Streams one reply live with timings, to see how a model emits tool calls before running whole sessions. |
 | `tests/test_harness.py` | A fake Ollama server, so the harness can be tested without a model. |
 | Rendering on Intel Arc (oneAPI) and AMD (HIP) as well as NVIDIA, `ROBOT_BLENDER`, `src/pick_frames.py` | To render frames of text sessions on the machine at hand, with a Blender of 4.4 or newer. |
+| `src/ollama_vision_agent.py`, `run_vision.sh`, `--backend` | Rendered sessions for local models with vision, run as the text runs were: the newest pictures shown, older views in words. The backend is named, never guessed from the model's name, and paid ones are asked about first. |
 | `frozen/` | Asks models again at fixed moments with the last camera view as text or as the rendered picture: does seeing the scene change the action? See [frozen/README.md](frozen/README.md). |
 
 ## Lessons from real runs

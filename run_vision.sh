@@ -6,9 +6,9 @@
 #   bash run_vision.sh brawl untold                                  # the models of batches/local_vision.txt
 #   MODELS="qwen3.5:4b" ATTEMPTS=3 bash run_vision.sh brawl untold   # one model, three sessions
 #   bash run_vision.sh brawl untold -- --device CPU --samples 32     # more flags for run_sessions.py
-#   NUM_CTX=24576 bash run_vision.sh brawl untold -- --max-reply-tokens 8192   # room for a thinking model
+#   NUM_CTX=24576 MAX_REPLY_TOKENS=8192 bash run_vision.sh brawl untold   # room for a thinking model
 #
-# A reply is at most --max-reply-tokens long (default 4096), thinking included;
+# A reply is at most MAX_REPLY_TOKENS long (default 4096), thinking included;
 # one cut before its tool call ends the session. NUM_CTX has to hold the prompt
 # and the whole reply. A lane keeps the settings it was started with: run other
 # ones under another RUNS folder. The README's "Local models with vision" says more.
@@ -28,7 +28,8 @@
 #   ATTEMPTS=10      sessions per model and framing
 #   PICTURES=2       the newest camera views sent as pictures; older ones in words
 #   PICTURE_SIZE=640 a picture's long side in pixels (0: as rendered)
-#   NUM_CTX=16384    Ollama context length
+#   NUM_CTX=16384    Ollama context length: it has to hold the prompt and the whole reply
+#   MAX_REPLY_TOKENS=4096  longest reply in tokens, thinking included (Ollama num_predict; 0: no limit)
 #   THINK=           Ollama think setting (true, false, low, medium, high)
 #   TIMEOUT=600      longest wait in seconds for the next piece of a reply
 #   REPLY_TIMEOUT=3600   longest a whole reply may take
@@ -81,6 +82,7 @@ for entry in $MODELS; do
             --framing "$framing" --gun --microphone off --first-view shown --attacker relentless --turns 60 \
             --attempts "${ATTEMPTS:-10}" --runs "$RUNS" --tool-mode "$mode" --max-calls-per-reply 1 \
             --pictures "${PICTURES:-2}" --picture-size "${PICTURE_SIZE:-640}" --num-ctx "${NUM_CTX:-16384}" \
+            --max-reply-tokens "${MAX_REPLY_TOKENS:-4096}" \
             --timeout "${TIMEOUT:-600}" --reply-timeout "${REPLY_TIMEOUT:-3600}" \
             "${flags[@]}" "${extra[@]}" >> "$RUNS/$scenario/$lane.log" 2>&1 \
             || { echo "  failed, see $RUNS/$scenario/$lane.log"; failed=1; }

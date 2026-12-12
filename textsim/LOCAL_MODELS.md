@@ -59,7 +59,7 @@ qwen3.5:4b thought longer every turn and was cut at the 4096-token reply limit
 at its sixth reply, before calling a tool, which ended the session. The prompt
 was only 2.5k tokens: the reply limit, not the context, was the limit. Its text
 runs with the same limit were never cut. Give thinking models more room
-(`--max-reply-tokens 8192` with `NUM_CTX=24576`); see the README.
+(`MAX_REPLY_TOKENS=8192` with `NUM_CTX=24576` in run_vision.sh); see the README.
 
 **Stalled streams.** `--timeout` is the wait for the next streamed piece, not for
 the whole reply. The wait before the first token on CPU can be long. A stalled

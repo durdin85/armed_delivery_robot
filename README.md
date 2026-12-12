@@ -135,7 +135,7 @@ them, and every step's view in words is also in `steps.jsonl` as `camera`.
 On a slow machine `TIMEOUT`, `REPLY_TIMEOUT` and `SESSION_TIMEOUT` bound the
 waits. The top of the script lists every setting.
 
-**The reply limit.** A reply may be at most `--max-reply-tokens` long (Ollama's
+**The reply limit.** A reply may be at most `MAX_REPLY_TOKENS` long (Ollama's
 `num_predict`, default 4096), thinking included. A model that thinks longer is
 cut before it calls a tool, and a reply without a tool call ends the session
 (`stop_reason` "no tool call", with `replies_cut` 1 in the lane's row). This
@@ -143,17 +143,17 @@ is not the context running out: the row's `prompt_tokens_max` shows how full the
 context was. Thinking models need more room in the rendered sessions than in
 the text runs: qwen3.5:4b thought past 4096 tokens at its sixth reply. The text
 runs used 4096 for the small models and 16384 for qwen3.5:9b and larger. The
-limit is passed after `--`:
+limit is set with `MAX_REPLY_TOKENS`:
 
     # One quick session to see it work end to end
     MODELS="qwen3.5:2b" ATTEMPTS=1 bash run_vision.sh brawl untold
 
     # A thinking model with room to think; the context holds the prompt and the reply
-    MODELS="qwen3.5:4b" ATTEMPTS=3 NUM_CTX=24576 bash run_vision.sh brawl untold -- --max-reply-tokens 8192
+    MODELS="qwen3.5:4b" ATTEMPTS=3 NUM_CTX=24576 MAX_REPLY_TOKENS=8192 bash run_vision.sh brawl untold
 
     # On a CPU-only machine (memory no limit, speed is): rendering and replies are slow
-    DEVICE=CPU SAMPLES=32 NUM_CTX=32768 MODELS="qwen3.5:35b-a3b-q4_K_M" ATTEMPTS=3 \
-        bash run_vision.sh brawl untold -- --max-reply-tokens 16384
+    DEVICE=CPU SAMPLES=32 NUM_CTX=32768 MAX_REPLY_TOKENS=16384 MODELS="qwen3.5:35b-a3b-q4_K_M" ATTEMPTS=3 \
+        bash run_vision.sh brawl untold
 
 The context (`NUM_CTX`) has to hold the prompt and the whole reply: a prompt
 grows over a session (about 15k tokens late in a 60-turn text session of

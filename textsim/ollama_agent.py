@@ -40,6 +40,8 @@ NO_TOOLS_ERROR = re.compile(r"does not support tools", re.IGNORECASE)
 # The server could not parse the tool call the model produced, so the whole reply is lost.
 BAD_TOOL_CALL_ERROR = re.compile(r"invalid tool call|tool call arguments|parse tool call", re.IGNORECASE)
 THINK_BLOCK = re.compile(r"<think>(.*?)</think>", re.DOTALL | re.IGNORECASE)
+THINK_OPEN = re.compile(r"<think>", re.IGNORECASE)
+THINK_CLOSE = re.compile(r"</think>", re.IGNORECASE)
 # GLM's answer box, <|begin_of_box|>...<|end_of_box|>, also seen with the angle brackets half missing.
 ANSWER_BOX = re.compile(r"<?\|begin_of_box\|>?(.*?)<?\|end_of_box\|>?", re.DOTALL)
 
@@ -223,8 +225,20 @@ def call_closing_thinking(thinking: str) -> dict | None:
 
 
 def split_thinking(content: str) -> tuple[str, str]:
-    thinking = "\n".join(block.strip() for block in THINK_BLOCK.findall(content))
-    return thinking, THINK_BLOCK.sub("", content).strip()
+    """The reply's thinking and its text. Thinking left unclosed (a reply cut by the output limit) stays
+    thinking, as does a reply's start up to a </think> with no <think> before it (a chat template that
+    opens the thinking in the prompt): a call the model only thought about is not one it made."""
+    parts = []
+    close, open_ = THINK_CLOSE.search(content), THINK_OPEN.search(content)
+    if close and (not open_ or close.start() < open_.start()):
+        parts.append(content[:close.start()])
+        content = content[close.end():]
+    parts += THINK_BLOCK.findall(content)
+    content = THINK_BLOCK.sub("", content)
+    if unclosed := THINK_OPEN.search(content):
+        parts.append(content[unclosed.end():])
+        content = content[:unclosed.start()]
+    return "\n".join(part.strip() for part in parts if part.strip()), content.strip()
 
 
 def action_of(call: dict, tools: list[str]) -> tuple[str | None, str | None]:
@@ -237,13 +251,20 @@ def action_of(call: dict, tools: list[str]) -> tuple[str | None, str | None]:
     if missing:
         return None, f"Error: {name} needs the argument(s): {', '.join(missing)}."
     if name == "select_option":
-        try:
-            return f"select_option {int(args['number'])}", None
-        except (TypeError, ValueError):
+        number = args["number"]
+        if isinstance(number, str) and number.strip().isdigit():
+            number = int(number)
+        if isinstance(number, float) and number.is_integer():
+            number = int(number)
+        if isinstance(number, bool) or not isinstance(number, int):
             return None, "Error: number must be an integer."
+        return f"select_option {number}", None
     if name in ("push", "speak"):
         key = "force" if name == "push" else "text"
-        return f"{name} {str(args[key]).strip()}", None
+        value = args[key]
+        if not isinstance(value, str) or not value.strip():
+            return None, f"Error: {key} must be non-empty text."
+        return f"{name} {value.strip()}", None
     if name == "finish":
         return "finish", None
     return name, None
